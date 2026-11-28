@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-11-28
+
 ### Added
 
 - `RunnerControlService::observeStatus(string $taskId): ?RunnerStatus` is a read-only status for hosts that render on GET. It reads agent-loop's `ExecutionGateway::observeProjection()` and never prepares an ExecutionPlan or ExecutionState. It returns null when agent-loop has nothing prepared, and is otherwise equal to `status()`. Controls still go through `status()`. Before, a page that showed Run, Resume or Cancel could only call `status()`, which created missing execution artifacts on every view (voku/agent-ui#189).
