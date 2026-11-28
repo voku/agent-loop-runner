@@ -33,8 +33,8 @@ use voku\AgentLoopRunner\Workspace\RunWorkspaceManager;
 use voku\AgentLoopRunner\Workspace\WorkspaceCandidateHasher;
 
 /**
- * The deterministic verify stage validates the governed candidate in the Run worktree, so a build that breaks the
- * Contract's declared validation cannot complete the plan (voku/agent-loop#799).
+ * Deterministic candidate validation runs in the Run worktree before review. A consistently broken builder must
+ * exhaust the bounded repair path and stop at Attention without spending a reviewer call or mutating the owner checkout.
  */
 final class VerifyStageCandidateValidationTest extends TestCase
 {
@@ -100,10 +100,10 @@ final class VerifyStageCandidateValidationTest extends TestCase
 
         $projection = (new ExecutionGateway($this->root))->projection('TASK-1');
         self::assertFalse($projection->complete());
-        self::assertSame('verify', $projection->currentStageId);
+        self::assertSame('pre-review-validation', $projection->currentStageId);
         self::assertNotNull($projection->attention);
         self::assertStringContainsString('[FAIL] php -l src/Foo.php', $projection->attention->message);
-        self::assertSame(3, $host->executions, 'Only the three agent stages ran; verify is Loop-owned and deterministic.');
+        self::assertSame(['investigator', 'builder', 'builder', 'builder'], $host->executedRoles, 'Three failed builds exhaust the validation repair budget before any reviewer runs.');
         self::assertSame("<?php final class Foo {}\n", file_get_contents($this->root . '/src/Foo.php'), 'The user checkout is never validated or mutated.');
     }
 }
@@ -111,6 +111,9 @@ final class VerifyStageCandidateValidationTest extends TestCase
 final class BrokenBuilderHost implements HostAdapter
 {
     public int $executions = 0;
+
+    /** @var list<string> */
+    public array $executedRoles = [];
 
     public function id(): string
     {
@@ -125,13 +128,14 @@ final class BrokenBuilderHost implements HostAdapter
     public function execute(HostExecutionRequest $request, ProcessSupervisor $processSupervisor): HostExecutionResult
     {
         ++$this->executions;
+        $this->executedRoles[] = $request->roleId;
         $request->observer->started(40_000 + $this->executions, '2026-01-01T00:00:00+00:00');
         $artifacts = [];
         if ($request->roleId === 'builder') {
             file_put_contents($request->workingDirectory . '/src/Foo.php', "<?php final class Foo { this is not php }\n");
             $artifacts[] = 'src/Foo.php';
         } elseif ($request->roleId === 'reviewer') {
-            // The reviewer must cite the changed file before Loop can evaluate deterministic validation.
+            // Retain valid review output so an unexpected review is detected by the executed-role assertion.
             $artifacts[] = 'src/Foo.php';
         }
         $stdout = 'AGENT_LOOP_STAGE_RESULT ' . json_encode([
