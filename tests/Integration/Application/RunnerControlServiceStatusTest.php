@@ -47,48 +47,7 @@ final class RunnerControlServiceStatusTest extends TestCase
 
     public function testStatusProjectsRequiredHostForCurrentStage(): void
     {
-        ob_start();
-        self::assertSame(0, (new WorkflowPlanCommand($this->root))->run([
-            'TASK-1',
-            '--by', 'owner',
-            '--file', 'src/Foo.php',
-            '--goal', 'Prove runner status preflight.',
-            '--validation', 'composer ci',
-            '--base-commit', $this->base,
-        ]));
-        self::assertSame(0, (new WorkflowApproveCommand($this->root))->run([
-            'TASK-1',
-            '--revision', (string) (new TaskContractStore($this->root))->load('TASK-1')->revision,
-            '--by', 'owner',
-        ]));
-        self::assertSame(0, (new WorkflowExecutionProfileCommand($this->root))->run([
-            'TASK-1',
-            '--profile', 'surgical',
-            '--by', 'owner',
-        ]));
-        ob_end_clean();
-
-        ob_start();
-        $exit = (new HostFrontDoorCommand(
-            $this->root,
-            function (CompileRequest $request): CompileResult {
-                $directory = $request->outputDirectory;
-                mkdir($directory, 0o775, true);
-                file_put_contents($directory . '/meta.json', json_encode([
-                    'schema_version' => '1.0',
-                    'task_id' => 'TASK-1',
-                    'compilation_id' => 'fixture',
-                    'selected_guidance' => [],
-                    'selected_constraints' => [],
-                    'output_hashes' => [],
-                ], JSON_THROW_ON_ERROR));
-                file_put_contents($directory . '/system.md', "# Recall\nStay governed.\n");
-
-                return new CompileResult($directory, 'fixture', str_repeat('a', 64));
-            },
-        ))->run('enter', ['TASK-1', '--format=json']);
-        ob_end_clean();
-        self::assertSame(0, $exit);
+        $this->enterSurgicalTask();
 
         $planPath = (new ExecutionPlanStore($this->root))->path('TASK-1');
         $statePath = (new ExecutionStateStore($this->root))->path('TASK-1');
@@ -118,6 +77,40 @@ final class RunnerControlServiceStatusTest extends TestCase
         self::assertNotNull($serialized['required_host']);
         self::assertSame('investigator', $serialized['required_host']['role_id']);
         self::assertSame('codex', $serialized['required_host']['host_id']);
+    }
+
+    public function testObservedStatusIsNullWhenNothingIsPreparedAndPreparesNothing(): void
+    {
+        $this->enterSurgicalTask();
+        $planPath = (new ExecutionPlanStore($this->root))->path('TASK-1');
+        $statePath = (new ExecutionStateStore($this->root))->path('TASK-1');
+        foreach ([$statePath, $planPath] as $path) {
+            if (is_file($path)) {
+                self::assertTrue(unlink($path));
+            }
+        }
+
+        self::assertNull((new RunnerControlService($this->root))->observeStatus('TASK-1'));
+        self::assertFileDoesNotExist($planPath);
+        self::assertFileDoesNotExist($statePath);
+    }
+
+    public function testObservedStatusEqualsStatusOncePreparedWithoutRewritingArtifacts(): void
+    {
+        $this->enterSurgicalTask();
+        $service = new RunnerControlService($this->root);
+        $prepared = $service->status('TASK-1');
+        $planPath = (new ExecutionPlanStore($this->root))->path('TASK-1');
+        $statePath = (new ExecutionStateStore($this->root))->path('TASK-1');
+        $planBefore = file_get_contents($planPath);
+        $stateBefore = file_get_contents($statePath);
+
+        $observed = $service->observeStatus('TASK-1');
+
+        self::assertNotNull($observed);
+        self::assertSame($prepared->toArray(), $observed->toArray());
+        self::assertSame($planBefore, file_get_contents($planPath));
+        self::assertSame($stateBefore, file_get_contents($statePath));
     }
 
     public function testObservedAttemptReturnsJournalWithoutAskingExecutionAuthority(): void
@@ -231,5 +224,51 @@ final class RunnerControlServiceStatusTest extends TestCase
         proc_close($process);
 
         return (string) $stdout;
+    }
+
+    private function enterSurgicalTask(): void
+    {
+        ob_start();
+        self::assertSame(0, (new WorkflowPlanCommand($this->root))->run([
+            'TASK-1',
+            '--by', 'owner',
+            '--file', 'src/Foo.php',
+            '--goal', 'Prove runner status preflight.',
+            '--validation', 'composer ci',
+            '--base-commit', $this->base,
+        ]));
+        self::assertSame(0, (new WorkflowApproveCommand($this->root))->run([
+            'TASK-1',
+            '--revision', (string) (new TaskContractStore($this->root))->load('TASK-1')->revision,
+            '--by', 'owner',
+        ]));
+        self::assertSame(0, (new WorkflowExecutionProfileCommand($this->root))->run([
+            'TASK-1',
+            '--profile', 'surgical',
+            '--by', 'owner',
+        ]));
+        ob_end_clean();
+
+        ob_start();
+        $exit = (new HostFrontDoorCommand(
+            $this->root,
+            function (CompileRequest $request): CompileResult {
+                $directory = $request->outputDirectory;
+                mkdir($directory, 0o775, true);
+                file_put_contents($directory . '/meta.json', json_encode([
+                    'schema_version' => '1.0',
+                    'task_id' => 'TASK-1',
+                    'compilation_id' => 'fixture',
+                    'selected_guidance' => [],
+                    'selected_constraints' => [],
+                    'output_hashes' => [],
+                ], JSON_THROW_ON_ERROR));
+                file_put_contents($directory . '/system.md', "# Recall\nStay governed.\n");
+
+                return new CompileResult($directory, 'fixture', str_repeat('a', 64));
+            },
+        ))->run('enter', ['TASK-1', '--format=json']);
+        ob_end_clean();
+        self::assertSame(0, $exit);
     }
 }
