@@ -60,7 +60,25 @@ final readonly class RunnerControlService
 
     public function status(string $taskId): RunnerStatus
     {
-        $authority = ($this->executionGateway ?? new ExecutionGateway($this->projectRoot))->projection($taskId);
+        return $this->statusFor($taskId, ($this->executionGateway ?? new ExecutionGateway($this->projectRoot))->projection($taskId));
+    }
+
+    /**
+     * Read-only status for hosts that render on GET: the same projection as
+     * status(), read through agent-loop's observeProjection(), so it never
+     * prepares an ExecutionPlan or ExecutionState. Null means agent-loop has
+     * nothing prepared to project; a control still goes through status() and
+     * its legality check. Drifted or corrupt owner state throws.
+     */
+    public function observeStatus(string $taskId): ?RunnerStatus
+    {
+        $authority = ($this->executionGateway ?? new ExecutionGateway($this->projectRoot))->observeProjection($taskId);
+
+        return $authority === null ? null : $this->statusFor($taskId, $authority);
+    }
+
+    private function statusFor(string $taskId, ExecutionProjection $authority): RunnerStatus
+    {
         $observation = ($this->journal ?? new RuntimeJournal(new RunnerLayout($this->projectRoot)))->load($taskId);
         $stage = ($this->stageReader ?? new CurrentExecutionStageReader($this->projectRoot))->read($taskId);
 
