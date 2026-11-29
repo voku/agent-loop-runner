@@ -233,6 +233,34 @@ final class AgentLoopGatewayEndToEndTest extends TestCase
         self::assertTrue($this->coordinator(new OutcomeHost())->run('TASK-1')->complete());
     }
 
+    public function testAnOperationalSubmissionFailureNeverCancelsThePersistedResult(): void
+    {
+        $this->enterApprovedTask('standard');
+        try {
+            $this->coordinator(new ObservationHost(['builder' => ['the builder has an opinion']]))->run('TASK-1');
+            self::fail('Loop must refuse observations on a non-review stage.');
+        } catch (\RuntimeException) {
+        }
+        $journal = new RuntimeJournal(new RunnerLayout($this->root));
+        $before = $journal->load('TASK-1');
+        self::assertSame(AttemptStatus::ResultPersisted, $before?->status);
+
+        $failingSubmit = new OperationalSubmitFailureGateway(new AgentLoopExecutionGateway(new ExecutionGateway($this->root)));
+        try {
+            (new RunnerControlService($this->root, executionGateway: new ExecutionGateway($this->root), gatewayPort: $failingSubmit))
+                ->abandon('TASK-1', 'operator', 'Trying to abandon during an outage.');
+            self::fail('An operational failure is not an owner refusal; abandon must not succeed.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame('Unable to write execution state.', $exception->getMessage());
+        }
+
+        self::assertSame(1, $failingSubmit->submissions, 'The resubmission was attempted once.');
+        $after = (new RuntimeJournal(new RunnerLayout($this->root)))->load('TASK-1');
+        self::assertNotNull($after);
+        self::assertSame(AttemptStatus::ResultPersisted, $after->status, 'No cancellation is recorded for an operational error.');
+        self::assertSame($before->toArray(), $after->toArray(), 'The persisted result and its journal record are untouched.');
+    }
+
     public function testAbandonNeverDiscardsAResultLoopStillAccepts(): void
     {
         $this->enterApprovedTask('standard');
@@ -976,4 +1004,51 @@ final readonly class ThrowAtBoundaryHook implements CoordinatorHook
 
 final class InjectedBoundaryCrash extends \RuntimeException
 {
+}
+
+/** Delegates to the real gateway, but its submission fails like an agent-loop I/O error would. */
+final class OperationalSubmitFailureGateway implements \voku\AgentLoopRunner\Execution\ExecutionGatewayPort
+{
+    public int $submissions = 0;
+
+    public function __construct(private readonly \voku\AgentLoopRunner\Execution\ExecutionGatewayPort $inner)
+    {
+    }
+
+    public function projection(string $taskId): \voku\AgentLoop\Execution\ExecutionProjection
+    {
+        return $this->inner->projection($taskId);
+    }
+
+    public function prepareStage(string $taskId, string $stageId): \voku\AgentLoop\Execution\StageExecutionBundle
+    {
+        return $this->inner->prepareStage($taskId, $stageId);
+    }
+
+    public function prepareStageForEnvironment(string $taskId, string $stageId, \voku\AgentLoop\Execution\ExecutionEnvironmentObservation $observation): \voku\AgentLoop\Execution\StageExecutionBundle
+    {
+        return $this->inner->prepareStageForEnvironment($taskId, $stageId, $observation);
+    }
+
+    public function recordStageCandidate(\voku\AgentLoop\Execution\StageCandidateObservation $observation): string
+    {
+        return $this->inner->recordStageCandidate($observation);
+    }
+
+    public function recordStageArtifact(\voku\AgentLoop\Execution\StageArtifactObservation $observation): string
+    {
+        return $this->inner->recordStageArtifact($observation);
+    }
+
+    public function submitStageResult(\voku\AgentLoop\Execution\StageResult $result): \voku\AgentLoop\Execution\ExecutionProjection
+    {
+        ++$this->submissions;
+
+        throw new \RuntimeException('Unable to write execution state.');
+    }
+
+    public function runDeterministicStage(string $taskId, string $stageId, ?string $candidateWorkspace = null): \voku\AgentLoop\Execution\ExecutionProjection
+    {
+        return $this->inner->runDeterministicStage($taskId, $stageId, $candidateWorkspace);
+    }
 }

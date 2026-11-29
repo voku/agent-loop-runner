@@ -153,7 +153,7 @@ For a `result_persisted` attempt, `agent-loop-runner abandon TASK --by <actor> -
 - if `agent-loop` **accepts** it, records `reconciled_accepted` and abandons nothing. Check the printed status, not only the exit code;
 - if `agent-loop` **refuses** it, records `cancelled`. The persisted result stays as evidence. The process evidence gains `abandoned_by`, `abandoned_reason`, `abandoned_at` and `abandoned_owner_refusal`, which holds Loop's message (at most 1000 bytes).
 
-Runner never interprets the refusal. Any error from the resubmission counts as one, including a transient I/O failure inside `agent-loop`. If you suspect one, run `resume` first, and abandon only once the refusal repeats. On a refusal nothing changes for `agent-loop` and its current stage stays where it was; an accepted resubmission advances it like any accepted result.
+Runner never interprets a refusal from its message. Only agent-loop's typed `StageResultRejected`, its definitive refusal of that exact result, counts. Any other error propagates, and the result stays `result_persisted` with nothing cancelled: an I/O or lock failure, an open Attention, or a persisted result Runner cannot restore. On a refusal nothing changes for `agent-loop` and its current stage stays where it was; an accepted resubmission advances it like any accepted result.
 
 The exit after `cancelled`:
 1. `resume` refuses with `PROCESS_CANCELLED` and never resubmits the retained result.
