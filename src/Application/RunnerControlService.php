@@ -199,10 +199,9 @@ final readonly class RunnerControlService
         if ($projection->runId !== $attempt->runId
             || $projection->contractRevision !== $attempt->contractRevision
             || !hash_equals($projection->executionPlanDigest, $attempt->executionPlanDigest)) {
-            // resume and cleanup cannot retire this record either; say so instead of naming a route that fails.
             throw new RuntimeException(
                 'STALE_RUN: agent-loop now has a different Run, Contract revision or plan; abandon only gives up a result'
-                . ' agent-loop still expects for the current Run. Neither resume nor cleanup retires this record.'
+                . ' agent-loop still expects for the current Run. Run agent-loop-runner cleanup TASK to retire this superseded record.'
             );
         }
         if ($projection->currentStageId !== $attempt->stageId || $projection->currentAttempt !== $attempt->attempt) {
@@ -230,6 +229,33 @@ final readonly class RunnerControlService
                 return null;
             },
         );
+    }
+
+    /**
+     * The superseding identity when agent-loop's projection names a different Run, Contract revision or plan than
+     * the persisted result; null while that Run is still current (then resume or abandon applies). A projection that
+     * cannot be read propagates, so cleanup fails closed.
+     *
+     * @return array{run_id: non-empty-string, contract_revision: int, execution_plan_digest: non-empty-string}|null
+     */
+    private function supersedingIdentity(RuntimeAttempt $attempt): ?array
+    {
+        $gateway = $this->gatewayPort ?? new AgentLoopExecutionGateway($this->executionGateway ?? new ExecutionGateway($this->projectRoot));
+        $projection = $gateway->projection($attempt->taskId);
+        if ($projection->runId === $attempt->runId
+            && $projection->contractRevision === $attempt->contractRevision
+            && hash_equals($projection->executionPlanDigest, $attempt->executionPlanDigest)) {
+            return null;
+        }
+        if ($projection->runId === '' || $projection->executionPlanDigest === '') {
+            throw new RuntimeException('STALE_RUN: agent-loop projection has no Run identity; the record is kept.');
+        }
+
+        return [
+            'run_id' => $projection->runId,
+            'contract_revision' => $projection->contractRevision,
+            'execution_plan_digest' => $projection->executionPlanDigest,
+        ];
     }
 
     /**
@@ -283,7 +309,9 @@ final readonly class RunnerControlService
             $abandonableFailedProcess = $attempt->status === AttemptStatus::ProcessExited
                 && $attempt->stageResult === null
                 && $attempt->completionEnvelope === null;
+            $superseded = $attempt->status === AttemptStatus::ResultPersisted ? $this->supersedingIdentity($attempt) : null;
             if (!$abandonableFailedProcess
+                && $superseded === null
                 && !in_array($attempt->status, [AttemptStatus::ReconciledAccepted, AttemptStatus::Cancelled], true)) {
                 throw new RuntimeException('STALE_WORKSPACE: workspace has unreconciled evidence.');
             }
@@ -299,6 +327,13 @@ final readonly class RunnerControlService
             // still clean. GitWorktreeService::remove() refuses dirty worktrees,
             // so any candidate evidence remains fail-closed here.
             $manager->cleanup($attempt->taskId, $attempt->runId);
+
+            if ($superseded !== null) {
+                // A superseded Run's persisted result is evidence, not something to forget: keep an exact copy.
+                $journal->retireSuperseded($attempt, $superseded);
+
+                return;
+            }
 
             // The workspace is gone, so the record describing it must go too.
             // Leaving it behind pins the task to a retired run/Contract revision

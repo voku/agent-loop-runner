@@ -38,6 +38,12 @@ final readonly class RunnerLayout
         return $this->root() . '/runtime/' . $this->segment($taskId) . '.json';
     }
 
+    /** Evidence copy of a runtime record retired because agent-loop superseded its Run, revision or plan. */
+    public function retiredRuntime(string $taskId, string $submissionId): string
+    {
+        return $this->root() . '/runtime/retired/' . $this->segment($taskId) . '.' . substr(hash('sha256', $submissionId), 0, 16) . '.json';
+    }
+
     public function executionLock(string $taskId): string
     {
         return $this->root() . '/runtime/' . $this->segment($taskId) . '.execution.lock';

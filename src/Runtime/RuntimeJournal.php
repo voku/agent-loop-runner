@@ -65,6 +65,46 @@ final readonly class RuntimeJournal
     }
 
     /**
+     * Retires a `result_persisted` record whose Run, Contract revision or plan agent-loop has superseded. The record
+     * is first written, unchanged, to an evidence copy together with the superseding identity, and only then removed;
+     * the stale result is never submitted. The caller must have checked the projection under the Runner lock.
+     *
+     * @param array{run_id: non-empty-string, contract_revision: int, execution_plan_digest: non-empty-string} $supersededBy
+     */
+    public function retireSuperseded(RuntimeAttempt $expected, array $supersededBy): string
+    {
+        $path = $this->layout->runtime($expected->taskId);
+        $evidence = $this->layout->retiredRuntime($expected->taskId, $expected->submissionId);
+
+        return $this->withLock($path, function () use ($expected, $path, $evidence, $supersededBy): string {
+            $current = $this->readPath($path);
+            if ($current === null
+                || $current->status !== AttemptStatus::ResultPersisted
+                || $current->toArray() !== $expected->toArray()) {
+                throw new RuntimeException('STALE_RUN: persisted result changed before it could be retired.');
+            }
+            $directory = dirname($evidence);
+            if (!is_dir($directory) && !mkdir($directory, 0o775, true) && !is_dir($directory)) {
+                throw new RuntimeException('Unable to create the retired runtime evidence directory.');
+            }
+            $json = json_encode([
+                'kind' => 'superseded_result_persisted',
+                'retired_at' => (new DateTimeImmutable())->format(DATE_ATOM),
+                'superseded_by' => $supersededBy,
+                'record' => $current->toArray(),
+            ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            if (file_put_contents($evidence, $json . "\n", LOCK_EX) === false) {
+                throw new RuntimeException('Unable to write retired runtime evidence; the record is kept.');
+            }
+            if (!unlink($path)) {
+                throw new RuntimeException('Unable to retire runtime journal record.');
+            }
+
+            return $evidence;
+        });
+    }
+
+    /**
      * Atomically verifies the exact active process observation, signals it, and
      * persists cancellation before coordinator state may advance.
      *

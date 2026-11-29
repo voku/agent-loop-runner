@@ -148,7 +148,7 @@ A second case has the same dead end. Runner journals a stage result as `result_p
 
 For a `result_persisted` attempt, `agent-loop-runner abandon TASK --by <actor> --reason <text>`:
 
-- requires that `agent-loop`'s projection still expects exactly this attempt: the same Run, Contract revision, plan digest, stage and attempt. If only the stage or attempt moved on, it fails `STALE_RUN`, and `resume` reconciles it. If the Run, Contract revision or plan changed, it also fails `STALE_RUN`, but `resume` stops with `STALE_RUN` too and `cleanup` refuses the unreconciled record. No Runner command retires that record today;
+- requires that `agent-loop`'s projection still expects exactly this attempt: the same Run, Contract revision, plan digest, stage and attempt. If only the stage or attempt moved on, it fails `STALE_RUN`, and `resume` reconciles it. If the Run, Contract revision or plan changed, it also fails `STALE_RUN`; then `cleanup` is the exit, as described under [Retiring a superseded result](#retiring-a-superseded-result);
 - under the execution lock and the journal lock, checks that the persisted result is unchanged, then **resubmits it once**. This is the only case in which `abandon` talks to `agent-loop`;
 - if `agent-loop` **accepts** it, records `reconciled_accepted` and abandons nothing. Check the printed status, not only the exit code;
 - if `agent-loop` **refuses** it, records `cancelled`. The persisted result stays as evidence. The process evidence gains `abandoned_by`, `abandoned_reason`, `abandoned_at` and `abandoned_owner_refusal`, which holds Loop's message (at most 1000 bytes).
@@ -169,3 +169,12 @@ The exit after `cancelled`:
 
 The value is a snapshot, not a guarantee: the process can exit, or the Runner can start or stop, between reading `status` and acting on it, and `cancel` re-checks everything and fails closed. For a process that is already gone, `cancel` is not available; use [`abandon`](#abandoning-a-stale-attempt).
 
+### Retiring a superseded result
+
+A `result_persisted` record can outlive its Run: agent-loop approved a new Contract revision, started a new Run or replanned before the journalled result was accepted. `resume` and `abandon` then stop with `STALE_RUN`, because the result belongs to a Run agent-loop no longer expects. `cleanup TASK` retires such a record:
+
+- under the execution lock it reads agent-loop's projection. If the projection still names the record's Run, Contract revision and plan digest, `cleanup` refuses with `STALE_WORKSPACE` as before; `resume` or `abandon` applies. If the projection cannot be read, `cleanup` fails and keeps the record;
+- it removes the Run worktree, which it still refuses when the worktree has changes;
+- it writes the unchanged record, together with the projection's Run, Contract revision and plan digest, to `.agent-loop-runner/runtime/retired/`, and only then removes the record.
+
+The retired copy is Runner-private evidence. Runner never submits the stale result, and nothing changes for agent-loop.
