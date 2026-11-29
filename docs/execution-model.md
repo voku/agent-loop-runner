@@ -140,7 +140,26 @@ If the Runner itself is killed (for example `kill -9`) after it recorded `proces
 - a non-empty actor (at most 200 bytes) and a reason (at most 1000 bytes) are given; Runner never inspects whether the actor looks human;
 - the recorded process identity is **provably gone**: the pid no longer exists, or it now belongs to a process with a different fingerprint (pid reuse), **and** nothing is left in the provider's process group (the provider runs as its own group leader, so a child can outlive it; a group with live members is refused and must be stopped first, because `cancel` only works while the leader is alive). A process that is still running is refused with a pointer to `cancel`; an identity that cannot be inspected on this platform, or a record without pid and fingerprint, is refused because gone-ness cannot be proven.
 
-On success the attempt keeps its Run, Contract revision, plan digest, stage, attempt and submission id, becomes `cancelled` with no stage result and no completion envelope, and its process evidence gains `abandoned_by`, `abandoned_reason` and `abandoned_at`. `abandon` never starts a provider, submits a result or talks to `agent-loop`; Loop's projection stays authoritative and unchanged.
+On success the attempt keeps its Run, Contract revision, plan digest, stage, attempt and submission id, becomes `cancelled` with no stage result and no completion envelope, and its process evidence gains `abandoned_by`, `abandoned_reason` and `abandoned_at`. In this mode `abandon` never starts a provider, submits a result or talks to `agent-loop`; Loop's projection stays authoritative and unchanged.
+
+### Abandoning a result that agent-loop keeps refusing
+
+A second case has the same dead end. Runner journals a stage result as `result_persisted` before it submits it. If `agent-loop` refuses that result, every `resume` replays it and is refused again. One example since 0.1.14 is a non-review stage that sends `observations`, which only a passing review may carry. `cancel` has no process to signal, and `cleanup` refuses unreconciled evidence.
+
+For a `result_persisted` attempt, `agent-loop-runner abandon TASK --by <actor> --reason <text>`:
+
+- requires that `agent-loop`'s projection still expects exactly this attempt: the same Run, Contract revision, plan digest, stage and attempt. Otherwise it fails `STALE_RUN`; use `resume` to reconcile;
+- under the execution lock and the journal lock, checks that the persisted result is unchanged, then **resubmits it once**. This is the only case in which `abandon` talks to `agent-loop`;
+- if `agent-loop` **accepts** it, records `reconciled_accepted` and abandons nothing. Check the printed status, not only the exit code;
+- if `agent-loop` **refuses** it, records `cancelled`. The persisted result stays as evidence. The process evidence gains `abandoned_by`, `abandoned_reason`, `abandoned_at` and `abandoned_owner_refusal`, which holds Loop's message (at most 1000 bytes).
+
+Runner never interprets the refusal. Any error from the resubmission counts as one, including a transient I/O failure inside `agent-loop`. If you suspect one, run `resume` first, and abandon only once the refusal repeats. Nothing changes for `agent-loop`: its current stage stays where it was.
+
+The exit after `cancelled`:
+1. `resume` still replays the refused result and is refused again. Do not expect it to move on.
+2. Inspect the Run worktree (`git -C <worktree> status` and `diff`). Keep anything you need elsewhere, then discard its changes. `cleanup` refuses a dirty worktree.
+3. Run `cleanup`. It removes the worktree and the record.
+4. Run `run`. The current stage then starts from a fresh attempt in a fresh worktree from the Contract base, and Loop's projection decides which stage that is. If Loop's current stage depends on a candidate that existed only in the discarded worktree, the next step is an owner decision in `agent-loop`, such as retiring the Run or re-planning it.
 
 `abandon` is not the last step. `cleanup` then retires the record and the worktree **only if the worktree is clean**. A provider that outlived the Runner may have left edits behind; `cleanup` keeps refusing a dirty worktree (`Refusing to remove dirty Run workspace`), so inspect it (`git -C <worktree> status` and `diff`), keep or discard the changes yourself, then run `cleanup`. After `cleanup` the stage can be run again from a fresh attempt, with Loop's projection deciding which stage that is.
 

@@ -184,7 +184,9 @@ final readonly class RuntimeJournal
      * `$ownerVerdict` resubmits the persisted result once, under this lock, and returns null when agent-loop
      * accepts it, or the refusal message. Runner does not interpret the refusal: agent-loop alone decides which
      * results it accepts. Accepted moves the attempt to `reconciled_accepted` and abandons nothing; refused moves
-     * it to the terminal Cancelled status with the operator's actor and reason, so `cleanup` may retire it.
+     * it to the terminal Cancelled status with the operator's actor and reason and Loop's refusal text. `cleanup` may
+     * then retire it, but only from a clean Run worktree: a mutating stage's edits must be inspected and discarded
+     * by the operator first.
      *
      * @param callable(RuntimeAttempt): ?string $ownerVerdict
      */
@@ -226,7 +228,14 @@ final readonly class RuntimeJournal
             $abandoned = $this->copyWithStatus(
                 $current,
                 AttemptStatus::Cancelled,
-                [...$current->process, 'abandoned_by' => $by, 'abandoned_reason' => $reason, 'abandoned_at' => $now],
+                [
+                    ...$current->process,
+                    'abandoned_by' => $by,
+                    'abandoned_reason' => $reason,
+                    'abandoned_at' => $now,
+                    // Loop's own words, kept as evidence and never interpreted; bounded like the operator reason.
+                    'abandoned_owner_refusal' => self::boundedRefusal($refusal),
+                ],
                 $now,
             );
             $this->writePath($path, $abandoned);
@@ -235,7 +244,18 @@ final readonly class RuntimeJournal
         });
     }
 
-    /** @param array{pid?: int, started_at?: non-empty-string, exited_at?: non-empty-string, exit_code?: int, timed_out?: bool, stdout_log?: non-empty-string, stderr_log?: non-empty-string, stdout_sha256?: non-empty-string, stderr_sha256?: non-empty-string, stdout_truncated?: bool, stderr_truncated?: bool, process_fingerprint?: non-empty-string, model?: non-empty-string, reasoning_effort?: non-empty-string, abandoned_by?: non-empty-string, abandoned_reason?: non-empty-string, abandoned_at?: non-empty-string} $process */
+    /** @return non-empty-string */
+    private static function boundedRefusal(string $refusal): string
+    {
+        $refusal = trim($refusal);
+        if (strlen($refusal) > 1000) {
+            $refusal = mb_strcut($refusal, 0, 997, 'UTF-8') . '...';
+        }
+
+        return $refusal === '' ? 'agent-loop refused the result without a message.' : $refusal;
+    }
+
+    /** @param array{pid?: int, started_at?: non-empty-string, exited_at?: non-empty-string, exit_code?: int, timed_out?: bool, stdout_log?: non-empty-string, stderr_log?: non-empty-string, stdout_sha256?: non-empty-string, stderr_sha256?: non-empty-string, stdout_truncated?: bool, stderr_truncated?: bool, process_fingerprint?: non-empty-string, model?: non-empty-string, reasoning_effort?: non-empty-string, abandoned_by?: non-empty-string, abandoned_reason?: non-empty-string, abandoned_at?: non-empty-string, abandoned_owner_refusal?: non-empty-string} $process */
     private function copyWithStatus(RuntimeAttempt $current, AttemptStatus $status, array $process, string $now): RuntimeAttempt
     {
         return new RuntimeAttempt(

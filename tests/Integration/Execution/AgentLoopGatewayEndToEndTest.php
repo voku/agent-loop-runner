@@ -205,6 +205,27 @@ final class AgentLoopGatewayEndToEndTest extends TestCase
         self::assertSame('operator', $abandoned->process['abandoned_by'] ?? null);
         self::assertSame(AttemptStatus::Cancelled, (new RuntimeJournal(new RunnerLayout($this->root)))->load('TASK-1')?->status);
         self::assertSame('build', (new ExecutionGateway($this->root))->projection('TASK-1')->currentStageId, 'Abandon decides nothing for Loop.');
+
+        // The documented operator exit: resume still refuses, cleanup refuses the dirty worktree until the
+        // operator discards it, then cleanup and a fresh run complete the Run.
+        try {
+            $coordinator->resume('TASK-1');
+            self::fail('Resume keeps replaying the refused result.');
+        } catch (\RuntimeException) {
+        }
+        $controls = new RunnerControlService($this->root, executionGateway: new ExecutionGateway($this->root));
+        try {
+            $controls->cleanup('TASK-1');
+            self::fail('Cleanup must refuse the dirty Run worktree.');
+        } catch (\RuntimeException $exception) {
+            self::assertStringContainsString('Refusing to remove dirty Run workspace', $exception->getMessage());
+        }
+        $worktree = (new RunnerLayout($this->root))->worktree('TASK-1', $abandoned->runId);
+        exec('git -C ' . escapeshellarg($worktree) . ' checkout -q -- . && git -C ' . escapeshellarg($worktree) . ' clean -qfd', $output, $exit);
+        self::assertSame(0, $exit);
+        $controls->cleanup('TASK-1');
+
+        self::assertTrue($this->coordinator(new OutcomeHost())->run('TASK-1')->complete());
     }
 
     public function testAbandonNeverDiscardsAResultLoopStillAccepts(): void
