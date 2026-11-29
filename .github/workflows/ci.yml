@@ -79,10 +79,10 @@ jobs:
               : null;
           if (
               !is_string($resolved)
-              || !preg_match("/^0\\.20\\.[0-9]+$/", $resolved)
-              || version_compare($resolved, "0.20.40", "<")
+              || !preg_match("/^0\\.21\\.[0-9]+$/", $resolved)
+              || version_compare($resolved, "0.21.1", "<")
           ) {
-              fwrite(STDERR, "Expected released voku/agent-loop 0.20.40+ for the current compatibility proof, got " . var_export($resolved, true) . ".\n");
+              fwrite(STDERR, "Expected released voku/agent-loop 0.21.1+ (0.21.x) for the current compatibility proof, got " . var_export($resolved, true) . ".\n");
               exit(1);
           }
           fwrite(STDOUT, "Resolved released voku/agent-loop {$resolved}.\n");
