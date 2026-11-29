@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `abandon` now has a way out for a journalled result that agent-loop keeps refusing (voku/agent-loop#1120 review follow-up). Before, a `result_persisted` attempt whose result agent-loop refused (for example, observations sent from a non-review stage since 0.1.14) was replayed and refused on every `resume`, and neither `abandon` nor `cleanup` accepted it. `abandon` now accepts such an attempt only while agent-loop still expects that exact Run, Contract revision, plan, stage and attempt. Under the Runner lock it resubmits the persisted result once. If agent-loop refuses it again, the attempt becomes `cancelled` with the operator's actor and reason, and the persisted result stays in the journal as evidence. If agent-loop accepts it, the attempt is reconciled and nothing is abandoned. Runner does not interpret the refusal, and nothing is decided for agent-loop: the stage stays where it was. `cleanup` keeps its existing rules, so a dirty Run worktree is still refused. An explicit `"observations": null` in a persisted stage result is now refused as invalid instead of read as none. Persisted-result restoring moved into `PersistedStageResult`, shared by restart and `abandon`.
+
 ## [0.1.14] - 2026-11-29
 
 ### Fixed

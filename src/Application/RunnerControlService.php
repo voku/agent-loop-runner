@@ -13,6 +13,7 @@ use voku\AgentLoopRunner\Diagnostics\DiagnosticLogStore;
 use voku\AgentLoopRunner\Execution\AgentLoopExecutionGateway;
 use voku\AgentLoopRunner\Execution\CompletionEnvelopeParser;
 use voku\AgentLoopRunner\Execution\ExecutionCoordinator;
+use voku\AgentLoopRunner\Execution\PersistedStageResult;
 use voku\AgentLoopRunner\Git\GitCommand;
 use voku\AgentLoopRunner\Host\AgyHostAdapter;
 use voku\AgentLoopRunner\Host\ClaudeHostAdapter;
@@ -169,6 +170,9 @@ final readonly class RunnerControlService
         try {
             $journal = new RuntimeJournal($layout);
             $attempt = $journal->load($taskId);
+            if ($attempt !== null && $attempt->status === AttemptStatus::ResultPersisted && $attempt->stageResult !== null) {
+                return $this->abandonRefusedResult($journal, $attempt, $by, $reason);
+            }
             if ($attempt === null || $attempt->status !== AttemptStatus::ProcessStarted) {
                 throw new RuntimeException('PROCESS_FAILED: no owned active process is recorded.');
             }
@@ -177,6 +181,42 @@ final readonly class RunnerControlService
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * A persisted result that agent-loop keeps refusing can only be abandoned while agent-loop still expects this
+     * exact stage attempt, and only after one fresh resubmission under the Runner lock is refused again. An accepted
+     * resubmission reconciles the attempt instead. Runner never classifies the refusal itself.
+     */
+    private function abandonRefusedResult(RuntimeJournal $journal, RuntimeAttempt $attempt, string $by, string $reason): RuntimeAttempt
+    {
+        $gateway = new AgentLoopExecutionGateway($this->executionGateway ?? new ExecutionGateway($this->projectRoot));
+        $projection = $gateway->projection($attempt->taskId);
+        if ($projection->runId !== $attempt->runId
+            || $projection->contractRevision !== $attempt->contractRevision
+            || !hash_equals($projection->executionPlanDigest, $attempt->executionPlanDigest)
+            || $projection->currentStageId !== $attempt->stageId
+            || $projection->currentAttempt !== $attempt->attempt) {
+            throw new RuntimeException('STALE_RUN: agent-loop no longer expects this attempt; run resume to reconcile it instead of abandoning.');
+        }
+
+        return $journal->abandonRefusedResult(
+            $attempt,
+            $by,
+            $reason,
+            static function (RuntimeAttempt $current) use ($gateway): ?string {
+                if ($current->stageResult === null) {
+                    return 'INVALID_STAGE_RESULT: persisted result is missing.';
+                }
+                try {
+                    $gateway->submitStageResult(PersistedStageResult::restore($current->stageResult));
+                } catch (RuntimeException $refusal) {
+                    return $refusal->getMessage();
+                }
+
+                return null;
+            },
+        );
     }
 
     /**

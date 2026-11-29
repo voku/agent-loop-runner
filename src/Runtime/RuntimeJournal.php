@@ -177,6 +177,86 @@ final readonly class RuntimeJournal
         });
     }
 
+    /**
+     * Operator exit for a journalled result that agent-loop refuses on every resubmission. Without it, a
+     * `result_persisted` attempt is replayed and refused forever, and neither `abandon` nor `cleanup` accepts it.
+     *
+     * `$ownerVerdict` resubmits the persisted result once, under this lock, and returns null when agent-loop
+     * accepts it, or the refusal message. Runner does not interpret the refusal: agent-loop alone decides which
+     * results it accepts. Accepted moves the attempt to `reconciled_accepted` and abandons nothing; refused moves
+     * it to the terminal Cancelled status with the operator's actor and reason, so `cleanup` may retire it.
+     *
+     * @param callable(RuntimeAttempt): ?string $ownerVerdict
+     */
+    public function abandonRefusedResult(RuntimeAttempt $expected, string $by, string $reason, callable $ownerVerdict): RuntimeAttempt
+    {
+        $by = trim($by);
+        $reason = trim($reason);
+        if ($by === '' || strlen($by) > 200 || $reason === '' || strlen($reason) > 1000) {
+            throw new RuntimeException('PROCESS_FAILED: abandon needs a non-empty actor (max 200 bytes) and reason (max 1000 bytes).');
+        }
+        $path = $this->layout->runtime($expected->taskId);
+
+        return $this->withLock($path, function () use ($expected, $path, $by, $reason, $ownerVerdict): RuntimeAttempt {
+            $current = $this->readPath($path);
+            if ($current === null
+                || $current->status !== AttemptStatus::ResultPersisted
+                || $current->stageResult === null
+                || !$current->sameAuthority(
+                    $expected->runId,
+                    $expected->contractRevision,
+                    $expected->executionPlanDigest,
+                    $expected->stageId,
+                    $expected->attempt,
+                )
+                || !hash_equals($current->submissionId, $expected->submissionId)
+                || $current->stageResult !== $expected->stageResult) {
+                throw new RuntimeException('STALE_RUN: persisted result changed before abandon.');
+            }
+
+            $now = (new DateTimeImmutable())->format(DATE_ATOM);
+            $refusal = $ownerVerdict($current);
+            if ($refusal === null) {
+                $accepted = $this->copyWithStatus($current, AttemptStatus::ReconciledAccepted, $current->process, $now);
+                $this->writePath($path, $accepted);
+
+                return $accepted;
+            }
+
+            $abandoned = $this->copyWithStatus(
+                $current,
+                AttemptStatus::Cancelled,
+                [...$current->process, 'abandoned_by' => $by, 'abandoned_reason' => $reason, 'abandoned_at' => $now],
+                $now,
+            );
+            $this->writePath($path, $abandoned);
+
+            return $abandoned;
+        });
+    }
+
+    /** @param array{pid?: int, started_at?: non-empty-string, exited_at?: non-empty-string, exit_code?: int, timed_out?: bool, stdout_log?: non-empty-string, stderr_log?: non-empty-string, stdout_sha256?: non-empty-string, stderr_sha256?: non-empty-string, stdout_truncated?: bool, stderr_truncated?: bool, process_fingerprint?: non-empty-string, model?: non-empty-string, reasoning_effort?: non-empty-string, abandoned_by?: non-empty-string, abandoned_reason?: non-empty-string, abandoned_at?: non-empty-string} $process */
+    private function copyWithStatus(RuntimeAttempt $current, AttemptStatus $status, array $process, string $now): RuntimeAttempt
+    {
+        return new RuntimeAttempt(
+            $current->taskId,
+            $current->runId,
+            $current->contractRevision,
+            $current->executionPlanDigest,
+            $current->stageId,
+            $current->attempt,
+            $current->hostId,
+            $current->workspaceIdentity,
+            $current->submissionId,
+            $status,
+            $current->candidateRevision,
+            $current->stageResult,
+            $process,
+            $now,
+            $current->completionEnvelope,
+        );
+    }
+
     private function readPath(string $path): ?RuntimeAttempt
     {
         if (!is_file($path)) {

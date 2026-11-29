@@ -212,6 +212,70 @@ final class RuntimeJournalTest extends TestCase
         RuntimeAttempt::fromArray($data);
     }
 
+    public function testRefusedPersistedResultIsCancelledOnlyAfterAFreshRefusal(): void
+    {
+        $journal = new RuntimeJournal(new RunnerLayout($this->root));
+        $persisted = new RuntimeAttempt('TASK-1', 'run-1', 1, 'sha256:plan', 'build', 1, 'codex', 'w', 'sub-1', AttemptStatus::ResultPersisted, 'c', ['submission_id' => 'sub-1']);
+        $journal->save($persisted);
+
+        $verdicts = 0;
+        $abandoned = $journal->abandonRefusedResult($persisted, 'operator', 'refused', static function () use (&$verdicts): string {
+            ++$verdicts;
+
+            return 'EVIDENCE_MISMATCH: refused';
+        });
+
+        self::assertSame(1, $verdicts);
+        self::assertSame(AttemptStatus::Cancelled, $abandoned->status);
+        self::assertSame('refused', $abandoned->process['abandoned_reason'] ?? null);
+        self::assertSame(['submission_id' => 'sub-1'], $journal->load('TASK-1')?->stageResult, 'The persisted result stays as evidence.');
+    }
+
+    public function testAcceptedResubmissionReconcilesInsteadOfAbandoning(): void
+    {
+        $journal = new RuntimeJournal(new RunnerLayout($this->root));
+        $persisted = new RuntimeAttempt('TASK-1', 'run-1', 1, 'sha256:plan', 'build', 1, 'codex', 'w', 'sub-1', AttemptStatus::ResultPersisted, 'c', ['submission_id' => 'sub-1']);
+        $journal->save($persisted);
+
+        $result = $journal->abandonRefusedResult($persisted, 'operator', 'refused', static fn (): ?string => null);
+
+        self::assertSame(AttemptStatus::ReconciledAccepted, $result->status);
+        self::assertArrayNotHasKey('abandoned_by', $result->process);
+    }
+
+    /** @return iterable<string, array{AttemptStatus, array<string, mixed>|null}> */
+    public static function notAbandonableAsRefusedResult(): iterable
+    {
+        yield 'process still started' => [AttemptStatus::ProcessStarted, null];
+        yield 'already reconciled' => [AttemptStatus::ReconciledAccepted, ['submission_id' => 'sub-1']];
+        yield 'persisted without result' => [AttemptStatus::ResultPersisted, null];
+    }
+
+    /** @param array<string, mixed>|null $stageResult */
+    #[\PHPUnit\Framework\Attributes\DataProvider('notAbandonableAsRefusedResult')]
+    public function testRefusedResultAbandonFailsClosedWithoutAskingTheOwner(AttemptStatus $status, ?array $stageResult): void
+    {
+        $journal = new RuntimeJournal(new RunnerLayout($this->root));
+        $attempt = new RuntimeAttempt('TASK-1', 'run-1', 1, 'sha256:plan', 'build', 1, 'codex', 'w', 'sub-1', $status, 'c', $stageResult);
+        $journal->save($attempt);
+
+        $this->expectException(\RuntimeException::class);
+        $journal->abandonRefusedResult($attempt, 'operator', 'refused', static function (): string {
+            self::fail('The owner must not be asked about an attempt that is not a persisted result.');
+        });
+    }
+
+    public function testRefusedResultAbandonFailsClosedWhenThePersistedResultChanged(): void
+    {
+        $journal = new RuntimeJournal(new RunnerLayout($this->root));
+        $persisted = new RuntimeAttempt('TASK-1', 'run-1', 1, 'sha256:plan', 'build', 1, 'codex', 'w', 'sub-1', AttemptStatus::ResultPersisted, 'c', ['submission_id' => 'sub-1']);
+        $journal->save($persisted);
+        $stale = new RuntimeAttempt('TASK-1', 'run-1', 1, 'sha256:plan', 'build', 1, 'codex', 'w', 'sub-1', AttemptStatus::ResultPersisted, 'c', ['submission_id' => 'other']);
+
+        $this->expectExceptionMessage('STALE_RUN: persisted result changed before abandon.');
+        $journal->abandonRefusedResult($stale, 'operator', 'refused', static fn (): string => 'refused');
+    }
+
     public function testRejectsUnknownFieldsAndStatuses(): void
     {
         $attempt = new RuntimeAttempt('t', 'r', 1, 'p', 's', 1, 'h', 'w', 'i');

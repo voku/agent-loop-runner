@@ -25,7 +25,9 @@ use voku\AgentLoop\Workflow\WorkflowAttentionCommand;
 use voku\AgentLoopRunner\Config\RunnerConfig;
 use voku\AgentLoopRunner\Diagnostics\DiagnosticLogStore;
 use voku\AgentLoopRunner\Execution\AgentLoopExecutionGateway;
+use voku\AgentLoopRunner\Application\RunnerControlService;
 use voku\AgentLoopRunner\Execution\CompletionEnvelopeParser;
+use voku\AgentLoopRunner\Execution\CoordinatorHook;
 use voku\AgentLoopRunner\Execution\ExecutionCoordinator;
 use voku\AgentLoopRunner\Git\GitCommand;
 use voku\AgentLoopRunner\Host\CodexHostAdapter;
@@ -37,6 +39,7 @@ use voku\AgentLoopRunner\Process\ForegroundProcessSupervisor;
 use voku\AgentLoopRunner\Process\ProcessResult;
 use voku\AgentLoopRunner\Process\ProcessSupervisor;
 use voku\AgentLoopRunner\RunnerLayout;
+use voku\AgentLoopRunner\Runtime\AttemptStatus;
 use voku\AgentLoopRunner\Runtime\RuntimeJournal;
 use voku\AgentLoopRunner\Workspace\GitWorktreeService;
 use voku\AgentLoopRunner\Workspace\RunWorkspaceManager;
@@ -175,6 +178,53 @@ final class AgentLoopGatewayEndToEndTest extends TestCase
         $state = (new ExecutionStateStore($this->root))->find('TASK-1');
         self::assertNotNull($state);
         self::assertSame([], $state->reviewObservations());
+    }
+
+    public function testAResultLoopKeepsRefusingCanBeAbandonedAfterAFreshRefusal(): void
+    {
+        $this->enterApprovedTask('standard');
+        $coordinator = $this->coordinator(new ObservationHost(['builder' => ['the builder has an opinion']]));
+        try {
+            $coordinator->run('TASK-1');
+            self::fail('Loop must refuse observations on a non-review stage.');
+        } catch (\RuntimeException) {
+        }
+        $journal = new RuntimeJournal(new RunnerLayout($this->root));
+        self::assertSame(AttemptStatus::ResultPersisted, $journal->load('TASK-1')?->status);
+        try {
+            $coordinator->resume('TASK-1');
+            self::fail('Resume replays the persisted result and Loop refuses it again.');
+        } catch (\RuntimeException $exception) {
+            self::assertStringContainsString('only review stages may record observations', $exception->getMessage());
+        }
+
+        $abandoned = (new RunnerControlService($this->root, executionGateway: new ExecutionGateway($this->root)))
+            ->abandon('TASK-1', 'operator', 'Builder emitted observations; Loop refuses the result.');
+
+        self::assertSame(AttemptStatus::Cancelled, $abandoned->status);
+        self::assertSame('operator', $abandoned->process['abandoned_by'] ?? null);
+        self::assertSame(AttemptStatus::Cancelled, (new RuntimeJournal(new RunnerLayout($this->root)))->load('TASK-1')?->status);
+        self::assertSame('build', (new ExecutionGateway($this->root))->projection('TASK-1')->currentStageId, 'Abandon decides nothing for Loop.');
+    }
+
+    public function testAbandonNeverDiscardsAResultLoopStillAccepts(): void
+    {
+        $this->enterApprovedTask('standard');
+        try {
+            $this->coordinator(new ObservationHost([]), new ThrowAtBoundaryHook('after_result_persisted'))->run('TASK-1');
+            self::fail('Expected the injected crash.');
+        } catch (InjectedBoundaryCrash) {
+        }
+        $journal = new RuntimeJournal(new RunnerLayout($this->root));
+        self::assertSame(AttemptStatus::ResultPersisted, $journal->load('TASK-1')?->status);
+        $stageBefore = (new ExecutionGateway($this->root))->projection('TASK-1')->currentStageId;
+
+        $result = (new RunnerControlService($this->root, executionGateway: new ExecutionGateway($this->root)))
+            ->abandon('TASK-1', 'operator', 'Trying to abandon a valid result.');
+
+        self::assertSame(AttemptStatus::ReconciledAccepted, $result->status, 'An accepted resubmission reconciles; nothing is abandoned.');
+        self::assertArrayNotHasKey('abandoned_by', $result->process);
+        self::assertNotSame($stageBefore, (new ExecutionGateway($this->root))->projection('TASK-1')->currentStageId);
     }
 
     public function testRealLoopAttentionCanResumeWithoutSecondManualRunnerCommand(): void
@@ -635,7 +685,7 @@ BASH;
         }
     }
 
-    private function coordinator(HostAdapter $host): ExecutionCoordinator
+    private function coordinator(HostAdapter $host, ?CoordinatorHook $hook = null): ExecutionCoordinator
     {
         $layout = new RunnerLayout($this->root);
         $supervisor = new ForegroundProcessSupervisor();
@@ -650,6 +700,7 @@ BASH;
             ['codex' => $host, 'claude' => $host],
             $supervisor,
             new DiagnosticLogStore($layout),
+            ...($hook === null ? [] : [$hook]),
         );
     }
 
@@ -881,4 +932,22 @@ final class ObservationHost implements HostAdapter
             new ProcessResult(0, 'AGENT_LOOP_STAGE_RESULT ' . json_encode($payload, JSON_THROW_ON_ERROR) . "\n", '', false, $startedAt, '2026-01-01T00:01:00+00:00'),
         );
     }
+}
+
+final readonly class ThrowAtBoundaryHook implements CoordinatorHook
+{
+    public function __construct(private string $boundary)
+    {
+    }
+
+    public function reached(string $boundary): void
+    {
+        if ($boundary === $this->boundary) {
+            throw new InjectedBoundaryCrash();
+        }
+    }
+}
+
+final class InjectedBoundaryCrash extends \RuntimeException
+{
 }
