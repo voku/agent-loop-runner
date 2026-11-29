@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The README Requirements table now states the `voku/agent-loop` `^0.21.1` constraint that `composer.json` requires, instead of the stale `^0.20.45`. A unit test (`tests/Unit/ReadmeRequirementsTest.php`) fails whenever the two disagree again.
+
 ## [0.1.16] - 2026-11-29
 
 ### Fixed
