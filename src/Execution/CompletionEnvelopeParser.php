@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace voku\AgentLoopRunner\Execution;
 
 use JsonException;
+use voku\AgentLoop\Execution\StageResult;
 
 final readonly class CompletionEnvelopeParser
 {
@@ -58,7 +59,8 @@ final readonly class CompletionEnvelopeParser
         $expectedKeys = ['artifact_references', 'outcome', 'summary', 'validation_references'];
         $keys = array_keys($payload);
         sort($keys);
-        if ($keys !== $expectedKeys) {
+        // `observations` is optional, so a marker written to the original four-field protocol still parses.
+        if ($keys !== $expectedKeys && $keys !== ['artifact_references', 'observations', 'outcome', 'summary', 'validation_references']) {
             throw new InvalidCompletionEnvelope('INVALID_STAGE_RESULT: completion payload fields do not match the protocol.');
         }
 
@@ -80,7 +82,34 @@ final readonly class CompletionEnvelopeParser
             $summary,
             $this->references($payload['artifact_references'], 'artifact_references'),
             $this->references($payload['validation_references'], 'validation_references'),
+            array_key_exists('observations', $payload) ? $this->observations($payload['observations']) : [],
         );
+    }
+
+    /**
+     * Bounded by agent-loop's own StageResult limits. Whether this stage may carry observations at all (a passing
+     * review) is agent-loop's decision when it accepts the result, not the parser's.
+     *
+     * @return list<non-empty-string>
+     */
+    private function observations(mixed $value): array
+    {
+        if (!is_array($value) || !array_is_list($value) || count($value) > StageResult::MAX_OBSERVATIONS) {
+            throw new InvalidCompletionEnvelope('INVALID_STAGE_RESULT: observations must be a bounded list.');
+        }
+        $observations = [];
+        foreach ($value as $observation) {
+            if (!is_string($observation)) {
+                throw new InvalidCompletionEnvelope('INVALID_STAGE_RESULT: observations entries must be strings.');
+            }
+            $observation = trim($observation);
+            if ($observation === '' || strlen($observation) > StageResult::MAX_OBSERVATION_BYTES) {
+                throw new InvalidCompletionEnvelope('INVALID_STAGE_RESULT: observations entries must be non-empty and bounded.');
+            }
+            $observations[] = $observation;
+        }
+
+        return $observations;
     }
 
     private function assertUniqueTopLevelMembers(string $json): void

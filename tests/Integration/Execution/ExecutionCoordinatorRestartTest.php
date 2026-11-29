@@ -83,6 +83,30 @@ final class ExecutionCoordinatorRestartTest extends TestCase
     }
 
     #[DataProvider('recoverableBoundaries')]
+    public function testReviewObservationsSurviveACrashAtEveryDurableBoundary(string $boundary): void
+    {
+        $gateway = new FakeGateway($this->root, $this->base);
+        $host = new MutatingCountingHost(observations: ['known limit: Windows paths are untested']);
+        try {
+            $this->coordinator($gateway, $host, new ThrowAtBoundary($boundary))->run('TASK');
+            self::fail('Expected injected crash.');
+        } catch (InjectedCrash) {
+        }
+
+        self::assertTrue($this->coordinator($gateway, $host, new NullCoordinatorHook())->resume('TASK')->complete());
+        self::assertSame(1, $host->executions);
+        self::assertSame(1, $gateway->submissions);
+        self::assertSame(['known limit: Windows paths are untested'], $gateway->lastObservations, 'The observation must reach Loop from the journal, not only from the live process output.');
+    }
+
+    public function testLegacyMarkerWithoutObservationsSubmitsNone(): void
+    {
+        $gateway = new FakeGateway($this->root, $this->base);
+        self::assertTrue($this->coordinator($gateway, new MutatingCountingHost(), new NullCoordinatorHook())->run('TASK')->complete());
+        self::assertSame([], $gateway->lastObservations);
+    }
+
+    #[DataProvider('recoverableBoundaries')]
     public function testCrashAfterDurableBoundaryNeverExecutesHostTwice(string $boundary): void
     {
         $gateway = new FakeGateway($this->root, $this->base);
@@ -369,6 +393,9 @@ final class FakeGateway implements ExecutionGatewayPort
 {
     public bool $complete = false;
     public int $submissions = 0;
+
+    /** @var list<non-empty-string> */
+    public array $lastObservations = [];
     public int $candidateRegistrations = 0;
     public int $artifactRegistrations = 0;
     public int $environmentPreparations = 0;
@@ -479,6 +506,7 @@ final class FakeGateway implements ExecutionGatewayPort
         ++$this->submissions;
         $this->lastSubmissionId = $result->submissionId;
         $this->lastContextId = $result->contextId;
+        $this->lastObservations = $result->observations;
         $this->complete = true;
 
         return $this->projection($result->taskId);
@@ -497,7 +525,8 @@ final class MutatingCountingHost implements HostAdapter
     public string $version = '1';
     public ?string $lastPrompt = null;
 
-    public function __construct(private readonly bool $available = true)
+    /** @param list<non-empty-string> $observations reported in the completion marker when non-empty */
+    public function __construct(private readonly bool $available = true, private readonly array $observations = [])
     {
     }
 
@@ -528,7 +557,15 @@ final class MutatingCountingHost implements HostAdapter
             'codex',
             new ProcessResult(
                 0,
-                "AGENT_LOOP_STAGE_RESULT {\"outcome\":\"pass\",\"summary\":\"done\",\"artifact_references\":[\"artifact.txt\"],\"validation_references\":[]}\n",
+                $this->observations === []
+                    ? "AGENT_LOOP_STAGE_RESULT {\"outcome\":\"pass\",\"summary\":\"done\",\"artifact_references\":[\"artifact.txt\"],\"validation_references\":[]}\n"
+                    : 'AGENT_LOOP_STAGE_RESULT ' . json_encode([
+                        'outcome' => 'pass',
+                        'summary' => 'done',
+                        'artifact_references' => ['artifact.txt'],
+                        'validation_references' => [],
+                        'observations' => $this->observations,
+                    ], JSON_THROW_ON_ERROR) . "\n",
                 '',
                 false,
                 $startedAt,
