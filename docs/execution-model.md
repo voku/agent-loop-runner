@@ -148,7 +148,7 @@ A second case has the same dead end. Runner journals a stage result as `result_p
 
 For a `result_persisted` attempt, `agent-loop-runner abandon TASK --by <actor> --reason <text>`:
 
-- requires that `agent-loop`'s projection still expects exactly this attempt: the same Run, Contract revision, plan digest, stage and attempt. Otherwise it fails `STALE_RUN`; use `resume` to reconcile;
+- requires that `agent-loop`'s projection still expects exactly this attempt: the same Run, Contract revision, plan digest, stage and attempt. If only the stage or attempt moved on, it fails `STALE_RUN`, and `resume` reconciles it. If the Run, Contract revision or plan changed, it also fails `STALE_RUN`, but `resume` stops with `STALE_RUN` too and `cleanup` refuses the unreconciled record. No Runner command retires that record today;
 - under the execution lock and the journal lock, checks that the persisted result is unchanged, then **resubmits it once**. This is the only case in which `abandon` talks to `agent-loop`;
 - if `agent-loop` **accepts** it, records `reconciled_accepted` and abandons nothing. Check the printed status, not only the exit code;
 - if `agent-loop` **refuses** it, records `cancelled`. The persisted result stays as evidence. The process evidence gains `abandoned_by`, `abandoned_reason`, `abandoned_at` and `abandoned_owner_refusal`, which holds Loop's message (at most 1000 bytes).

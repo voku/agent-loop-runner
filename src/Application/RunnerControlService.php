@@ -198,10 +198,15 @@ final readonly class RunnerControlService
         $projection = $gateway->projection($attempt->taskId);
         if ($projection->runId !== $attempt->runId
             || $projection->contractRevision !== $attempt->contractRevision
-            || !hash_equals($projection->executionPlanDigest, $attempt->executionPlanDigest)
-            || $projection->currentStageId !== $attempt->stageId
-            || $projection->currentAttempt !== $attempt->attempt) {
-            throw new RuntimeException('STALE_RUN: agent-loop no longer expects this attempt; run resume to reconcile it instead of abandoning.');
+            || !hash_equals($projection->executionPlanDigest, $attempt->executionPlanDigest)) {
+            // resume and cleanup cannot retire this record either; say so instead of naming a route that fails.
+            throw new RuntimeException(
+                'STALE_RUN: agent-loop now has a different Run, Contract revision or plan; abandon only gives up a result'
+                . ' agent-loop still expects for the current Run. Neither resume nor cleanup retires this record.'
+            );
+        }
+        if ($projection->currentStageId !== $attempt->stageId || $projection->currentAttempt !== $attempt->attempt) {
+            throw new RuntimeException('STALE_RUN: agent-loop has moved past this stage attempt; run resume to reconcile it instead of abandoning.');
         }
 
         return $journal->abandonRefusedResult(
