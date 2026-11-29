@@ -228,7 +228,7 @@ final class RuntimeJournalTest extends TestCase
         self::assertSame(1, $verdicts);
         self::assertSame(AttemptStatus::Cancelled, $abandoned->status);
         self::assertSame('refused', $abandoned->process['abandoned_reason'] ?? null);
-        self::assertSame('EVIDENCE_MISMATCH: refused', $journal->load('TASK-1')?->process['abandoned_owner_refusal'] ?? null, "Loop's refusal is kept as evidence.");
+        self::assertSame('EVIDENCE_MISMATCH: refused', $abandoned->process['abandoned_owner_refusal'] ?? null, "Loop's refusal is kept as evidence.");
         self::assertSame(['submission_id' => 'sub-1'], $journal->load('TASK-1')?->stageResult, 'The persisted result stays as evidence.');
     }
 
