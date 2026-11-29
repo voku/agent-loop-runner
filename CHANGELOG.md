@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-11-29
+
 ### Changed
 
 - Requires `voku/agent-loop` `^0.21.1`, the first release with the typed `StageResultRejected` refusal that `abandon` relies on. Its lock no longer contains `voku/agent-decision`, because agent-loop 0.21.0 removed that dependency.
