@@ -153,10 +153,10 @@ For a `result_persisted` attempt, `agent-loop-runner abandon TASK --by <actor> -
 - if `agent-loop` **accepts** it, records `reconciled_accepted` and abandons nothing. Check the printed status, not only the exit code;
 - if `agent-loop` **refuses** it, records `cancelled`. The persisted result stays as evidence. The process evidence gains `abandoned_by`, `abandoned_reason`, `abandoned_at` and `abandoned_owner_refusal`, which holds Loop's message (at most 1000 bytes).
 
-Runner never interprets the refusal. Any error from the resubmission counts as one, including a transient I/O failure inside `agent-loop`. If you suspect one, run `resume` first, and abandon only once the refusal repeats. Nothing changes for `agent-loop`: its current stage stays where it was.
+Runner never interprets the refusal. Any error from the resubmission counts as one, including a transient I/O failure inside `agent-loop`. If you suspect one, run `resume` first, and abandon only once the refusal repeats. On a refusal nothing changes for `agent-loop` and its current stage stays where it was; an accepted resubmission advances it like any accepted result.
 
 The exit after `cancelled`:
-1. `resume` still replays the refused result and is refused again. Do not expect it to move on.
+1. `resume` refuses with `PROCESS_CANCELLED` and never resubmits the retained result.
 2. Inspect the Run worktree (`git -C <worktree> status` and `diff`). Keep anything you need elsewhere, then discard its changes. `cleanup` refuses a dirty worktree.
 3. Run `cleanup`. It removes the worktree and the record.
 4. Run `run`. The current stage then starts from a fresh attempt in a fresh worktree from the Contract base, and Loop's projection decides which stage that is. If Loop's current stage depends on a candidate that existed only in the discarded worktree, the next step is an owner decision in `agent-loop`, such as retiring the Run or re-planning it.

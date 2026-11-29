@@ -118,6 +118,15 @@ final readonly class ExecutionCoordinator
                     $this->journal->save($this->copy($local, AttemptStatus::ReconciledAccepted));
                     $local = null;
                 }
+                if ($local !== null && $local->status === AttemptStatus::Cancelled) {
+                    // An operator cancelled or abandoned this exact attempt. Its retained stage result is evidence,
+                    // never something to submit again: replaying it would repeat a refusal or let Loop accept a
+                    // result the operator gave up on.
+                    throw new RuntimeException(
+                        'PROCESS_CANCELLED: this attempt was cancelled; its retained result is not resubmitted.'
+                        . ' Inspect and discard the Run worktree, then run "agent-loop-runner cleanup ' . $taskId . '".'
+                    );
+                }
                 if ($local !== null && $local->stageResult !== null) {
                     $this->gateway->submitStageResult(PersistedStageResult::restore($local->stageResult));
                     $this->journal->save($this->copy($local, AttemptStatus::SubmissionAttempted));

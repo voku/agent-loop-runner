@@ -208,11 +208,16 @@ final class AgentLoopGatewayEndToEndTest extends TestCase
 
         // The documented operator exit: resume still refuses, cleanup refuses the dirty worktree until the
         // operator discards it, then cleanup and a fresh run complete the Run.
+        $stateBefore = file_get_contents($this->root . '/.agent-loop/runs/TASK-1/execution-state.json');
+        self::assertIsString($stateBefore);
         try {
             $coordinator->resume('TASK-1');
-            self::fail('Resume keeps replaying the refused result.');
-        } catch (\RuntimeException) {
+            self::fail('Resume must refuse a cancelled attempt.');
+        } catch (\RuntimeException $exception) {
+            self::assertStringStartsWith('PROCESS_CANCELLED:', $exception->getMessage());
+            self::assertStringNotContainsString('only review stages', $exception->getMessage(), 'The retained result must not be resubmitted.');
         }
+        self::assertSame($stateBefore, file_get_contents($this->root . '/.agent-loop/runs/TASK-1/execution-state.json'), 'Loop state is untouched by resume after cancellation.');
         $controls = new RunnerControlService($this->root, executionGateway: new ExecutionGateway($this->root));
         try {
             $controls->cleanup('TASK-1');
