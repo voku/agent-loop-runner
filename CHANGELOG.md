@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.16] - 2026-11-29
+
 ### Fixed
 
 - `cleanup` now retires a `result_persisted` record whose Run agent-loop has superseded (#129). Before, after a new Contract revision, Run or plan, neither `resume`, `abandon` nor `cleanup` accepted such a record, and the task stayed pinned to the retired Run. `cleanup` accepts it only after agent-loop's fresh projection names a different Run, Contract revision or plan digest. It still refuses a dirty Run worktree, and it fails closed when the projection cannot be read. The record is copied unchanged, with the superseding identity, to `.agent-loop-runner/runtime/retired/` before it is removed. The stale result is never submitted. A record of the current Run is still refused.
