@@ -25,7 +25,9 @@ use voku\AgentLoop\Workflow\WorkflowAttentionCommand;
 use voku\AgentLoopRunner\Config\RunnerConfig;
 use voku\AgentLoopRunner\Diagnostics\DiagnosticLogStore;
 use voku\AgentLoopRunner\Execution\AgentLoopExecutionGateway;
+use voku\AgentLoopRunner\Application\RunnerControlService;
 use voku\AgentLoopRunner\Execution\CompletionEnvelopeParser;
+use voku\AgentLoopRunner\Execution\CoordinatorHook;
 use voku\AgentLoopRunner\Execution\ExecutionCoordinator;
 use voku\AgentLoopRunner\Git\GitCommand;
 use voku\AgentLoopRunner\Host\CodexHostAdapter;
@@ -37,6 +39,7 @@ use voku\AgentLoopRunner\Process\ForegroundProcessSupervisor;
 use voku\AgentLoopRunner\Process\ProcessResult;
 use voku\AgentLoopRunner\Process\ProcessSupervisor;
 use voku\AgentLoopRunner\RunnerLayout;
+use voku\AgentLoopRunner\Runtime\AttemptStatus;
 use voku\AgentLoopRunner\Runtime\RuntimeJournal;
 use voku\AgentLoopRunner\Workspace\GitWorktreeService;
 use voku\AgentLoopRunner\Workspace\RunWorkspaceManager;
@@ -175,6 +178,107 @@ final class AgentLoopGatewayEndToEndTest extends TestCase
         $state = (new ExecutionStateStore($this->root))->find('TASK-1');
         self::assertNotNull($state);
         self::assertSame([], $state->reviewObservations());
+    }
+
+    public function testAResultLoopKeepsRefusingCanBeAbandonedAfterAFreshRefusal(): void
+    {
+        $this->enterApprovedTask('standard');
+        $coordinator = $this->coordinator(new ObservationHost(['builder' => ['the builder has an opinion']]));
+        try {
+            $coordinator->run('TASK-1');
+            self::fail('Loop must refuse observations on a non-review stage.');
+        } catch (\RuntimeException) {
+        }
+        $journal = new RuntimeJournal(new RunnerLayout($this->root));
+        self::assertSame(AttemptStatus::ResultPersisted, $journal->load('TASK-1')?->status);
+        try {
+            $coordinator->resume('TASK-1');
+            self::fail('Resume replays the persisted result and Loop refuses it again.');
+        } catch (\RuntimeException $exception) {
+            self::assertStringContainsString('only review stages may record observations', $exception->getMessage());
+        }
+
+        $abandoned = (new RunnerControlService($this->root, executionGateway: new ExecutionGateway($this->root)))
+            ->abandon('TASK-1', 'operator', 'Builder emitted observations; Loop refuses the result.');
+
+        self::assertSame(AttemptStatus::Cancelled, $abandoned->status);
+        self::assertSame('operator', $abandoned->process['abandoned_by'] ?? null);
+        self::assertSame(AttemptStatus::Cancelled, (new RuntimeJournal(new RunnerLayout($this->root)))->load('TASK-1')?->status);
+        self::assertSame('build', (new ExecutionGateway($this->root))->projection('TASK-1')->currentStageId, 'Abandon decides nothing for Loop.');
+
+        // The documented operator exit: resume still refuses, cleanup refuses the dirty worktree until the
+        // operator discards it, then cleanup and a fresh run complete the Run.
+        $stateBefore = file_get_contents($this->root . '/.agent-loop/runs/TASK-1/execution-state.json');
+        self::assertIsString($stateBefore);
+        try {
+            $coordinator->resume('TASK-1');
+            self::fail('Resume must refuse a cancelled attempt.');
+        } catch (\RuntimeException $exception) {
+            self::assertStringStartsWith('PROCESS_CANCELLED:', $exception->getMessage());
+            self::assertStringNotContainsString('only review stages', $exception->getMessage(), 'The retained result must not be resubmitted.');
+        }
+        self::assertSame($stateBefore, file_get_contents($this->root . '/.agent-loop/runs/TASK-1/execution-state.json'), 'Loop state is untouched by resume after cancellation.');
+        $controls = new RunnerControlService($this->root, executionGateway: new ExecutionGateway($this->root));
+        try {
+            $controls->cleanup('TASK-1');
+            self::fail('Cleanup must refuse the dirty Run worktree.');
+        } catch (\RuntimeException $exception) {
+            self::assertStringContainsString('Refusing to remove dirty Run workspace', $exception->getMessage());
+        }
+        $worktree = (new RunnerLayout($this->root))->worktree('TASK-1', $abandoned->runId);
+        exec('git -C ' . escapeshellarg($worktree) . ' checkout -q -- . && git -C ' . escapeshellarg($worktree) . ' clean -qfd', $output, $exit);
+        self::assertSame(0, $exit);
+        $controls->cleanup('TASK-1');
+
+        self::assertTrue($this->coordinator(new OutcomeHost())->run('TASK-1')->complete());
+    }
+
+    public function testAnOperationalSubmissionFailureNeverCancelsThePersistedResult(): void
+    {
+        $this->enterApprovedTask('standard');
+        try {
+            $this->coordinator(new ObservationHost(['builder' => ['the builder has an opinion']]))->run('TASK-1');
+            self::fail('Loop must refuse observations on a non-review stage.');
+        } catch (\RuntimeException) {
+        }
+        $journal = new RuntimeJournal(new RunnerLayout($this->root));
+        $before = $journal->load('TASK-1');
+        self::assertSame(AttemptStatus::ResultPersisted, $before?->status);
+
+        $failingSubmit = new OperationalSubmitFailureGateway(new AgentLoopExecutionGateway(new ExecutionGateway($this->root)));
+        try {
+            (new RunnerControlService($this->root, executionGateway: new ExecutionGateway($this->root), gatewayPort: $failingSubmit))
+                ->abandon('TASK-1', 'operator', 'Trying to abandon during an outage.');
+            self::fail('An operational failure is not an owner refusal; abandon must not succeed.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame('Unable to write execution state.', $exception->getMessage());
+        }
+
+        self::assertSame(1, $failingSubmit->submissions, 'The resubmission was attempted once.');
+        $after = (new RuntimeJournal(new RunnerLayout($this->root)))->load('TASK-1');
+        self::assertNotNull($after);
+        self::assertSame(AttemptStatus::ResultPersisted, $after->status, 'No cancellation is recorded for an operational error.');
+        self::assertSame($before->toArray(), $after->toArray(), 'The persisted result and its journal record are untouched.');
+    }
+
+    public function testAbandonNeverDiscardsAResultLoopStillAccepts(): void
+    {
+        $this->enterApprovedTask('standard');
+        try {
+            $this->coordinator(new ObservationHost([]), new ThrowAtBoundaryHook('after_result_persisted'))->run('TASK-1');
+            self::fail('Expected the injected crash.');
+        } catch (InjectedBoundaryCrash) {
+        }
+        $journal = new RuntimeJournal(new RunnerLayout($this->root));
+        self::assertSame(AttemptStatus::ResultPersisted, $journal->load('TASK-1')?->status);
+        $stageBefore = (new ExecutionGateway($this->root))->projection('TASK-1')->currentStageId;
+
+        $result = (new RunnerControlService($this->root, executionGateway: new ExecutionGateway($this->root)))
+            ->abandon('TASK-1', 'operator', 'Trying to abandon a valid result.');
+
+        self::assertSame(AttemptStatus::ReconciledAccepted, $result->status, 'An accepted resubmission reconciles; nothing is abandoned.');
+        self::assertArrayNotHasKey('abandoned_by', $result->process);
+        self::assertNotSame($stageBefore, (new ExecutionGateway($this->root))->projection('TASK-1')->currentStageId);
     }
 
     public function testRealLoopAttentionCanResumeWithoutSecondManualRunnerCommand(): void
@@ -635,7 +739,7 @@ BASH;
         }
     }
 
-    private function coordinator(HostAdapter $host): ExecutionCoordinator
+    private function coordinator(HostAdapter $host, ?CoordinatorHook $hook = null): ExecutionCoordinator
     {
         $layout = new RunnerLayout($this->root);
         $supervisor = new ForegroundProcessSupervisor();
@@ -650,6 +754,7 @@ BASH;
             ['codex' => $host, 'claude' => $host],
             $supervisor,
             new DiagnosticLogStore($layout),
+            ...($hook === null ? [] : [$hook]),
         );
     }
 
@@ -880,5 +985,70 @@ final class ObservationHost implements HostAdapter
             'fake',
             new ProcessResult(0, 'AGENT_LOOP_STAGE_RESULT ' . json_encode($payload, JSON_THROW_ON_ERROR) . "\n", '', false, $startedAt, '2026-01-01T00:01:00+00:00'),
         );
+    }
+}
+
+final readonly class ThrowAtBoundaryHook implements CoordinatorHook
+{
+    public function __construct(private string $boundary)
+    {
+    }
+
+    public function reached(string $boundary): void
+    {
+        if ($boundary === $this->boundary) {
+            throw new InjectedBoundaryCrash();
+        }
+    }
+}
+
+final class InjectedBoundaryCrash extends \RuntimeException
+{
+}
+
+/** Delegates to the real gateway, but its submission fails like an agent-loop I/O error would. */
+final class OperationalSubmitFailureGateway implements \voku\AgentLoopRunner\Execution\ExecutionGatewayPort
+{
+    public int $submissions = 0;
+
+    public function __construct(private readonly \voku\AgentLoopRunner\Execution\ExecutionGatewayPort $inner)
+    {
+    }
+
+    public function projection(string $taskId): \voku\AgentLoop\Execution\ExecutionProjection
+    {
+        return $this->inner->projection($taskId);
+    }
+
+    public function prepareStage(string $taskId, string $stageId): \voku\AgentLoop\Execution\StageExecutionBundle
+    {
+        return $this->inner->prepareStage($taskId, $stageId);
+    }
+
+    public function prepareStageForEnvironment(string $taskId, string $stageId, \voku\AgentLoop\Execution\ExecutionEnvironmentObservation $observation): \voku\AgentLoop\Execution\StageExecutionBundle
+    {
+        return $this->inner->prepareStageForEnvironment($taskId, $stageId, $observation);
+    }
+
+    public function recordStageCandidate(\voku\AgentLoop\Execution\StageCandidateObservation $observation): string
+    {
+        return $this->inner->recordStageCandidate($observation);
+    }
+
+    public function recordStageArtifact(\voku\AgentLoop\Execution\StageArtifactObservation $observation): string
+    {
+        return $this->inner->recordStageArtifact($observation);
+    }
+
+    public function submitStageResult(\voku\AgentLoop\Execution\StageResult $result): \voku\AgentLoop\Execution\ExecutionProjection
+    {
+        ++$this->submissions;
+
+        throw new \RuntimeException('Unable to write execution state.');
+    }
+
+    public function runDeterministicStage(string $taskId, string $stageId, ?string $candidateWorkspace = null): \voku\AgentLoop\Execution\ExecutionProjection
+    {
+        return $this->inner->runDeterministicStage($taskId, $stageId, $candidateWorkspace);
     }
 }

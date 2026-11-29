@@ -8,11 +8,14 @@ use RuntimeException;
 use voku\AgentLoop\Execution\CurrentExecutionStageReader;
 use voku\AgentLoop\Execution\ExecutionGateway;
 use voku\AgentLoop\Execution\ExecutionProjection;
+use voku\AgentLoop\Execution\StageResultRejected;
 use voku\AgentLoopRunner\Config\RunnerConfig;
 use voku\AgentLoopRunner\Diagnostics\DiagnosticLogStore;
 use voku\AgentLoopRunner\Execution\AgentLoopExecutionGateway;
 use voku\AgentLoopRunner\Execution\CompletionEnvelopeParser;
 use voku\AgentLoopRunner\Execution\ExecutionCoordinator;
+use voku\AgentLoopRunner\Execution\ExecutionGatewayPort;
+use voku\AgentLoopRunner\Execution\PersistedStageResult;
 use voku\AgentLoopRunner\Git\GitCommand;
 use voku\AgentLoopRunner\Host\AgyHostAdapter;
 use voku\AgentLoopRunner\Host\ClaudeHostAdapter;
@@ -55,6 +58,7 @@ final readonly class RunnerControlService
         private ?array $hosts = null,
         private ?ProcessSupervisor $supervisor = null,
         private ?array $environment = null,
+        private ?ExecutionGatewayPort $gatewayPort = null,
     ) {
     }
 
@@ -169,6 +173,9 @@ final readonly class RunnerControlService
         try {
             $journal = new RuntimeJournal($layout);
             $attempt = $journal->load($taskId);
+            if ($attempt !== null && $attempt->status === AttemptStatus::ResultPersisted && $attempt->stageResult !== null) {
+                return $this->abandonRefusedResult($journal, $attempt, $by, $reason);
+            }
             if ($attempt === null || $attempt->status !== AttemptStatus::ProcessStarted) {
                 throw new RuntimeException('PROCESS_FAILED: no owned active process is recorded.');
             }
@@ -177,6 +184,52 @@ final readonly class RunnerControlService
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * A persisted result that agent-loop keeps refusing can only be abandoned while agent-loop still expects this
+     * exact stage attempt, and only after one fresh resubmission under the Runner lock is refused again with
+     * agent-loop's typed StageResultRejected. An accepted resubmission reconciles the attempt instead; any other
+     * failure propagates and leaves the result persisted. Runner never classifies a refusal from its message.
+     */
+    private function abandonRefusedResult(RuntimeJournal $journal, RuntimeAttempt $attempt, string $by, string $reason): RuntimeAttempt
+    {
+        $gateway = $this->gatewayPort ?? new AgentLoopExecutionGateway($this->executionGateway ?? new ExecutionGateway($this->projectRoot));
+        $projection = $gateway->projection($attempt->taskId);
+        if ($projection->runId !== $attempt->runId
+            || $projection->contractRevision !== $attempt->contractRevision
+            || !hash_equals($projection->executionPlanDigest, $attempt->executionPlanDigest)) {
+            // resume and cleanup cannot retire this record either; say so instead of naming a route that fails.
+            throw new RuntimeException(
+                'STALE_RUN: agent-loop now has a different Run, Contract revision or plan; abandon only gives up a result'
+                . ' agent-loop still expects for the current Run. Neither resume nor cleanup retires this record.'
+            );
+        }
+        if ($projection->currentStageId !== $attempt->stageId || $projection->currentAttempt !== $attempt->attempt) {
+            throw new RuntimeException('STALE_RUN: agent-loop has moved past this stage attempt; run resume to reconcile it instead of abandoning.');
+        }
+
+        return $journal->abandonRefusedResult(
+            $attempt,
+            $by,
+            $reason,
+            static function (RuntimeAttempt $current) use ($gateway): ?string {
+                if ($current->stageResult === null) {
+                    throw new RuntimeException('INVALID_STAGE_RESULT: persisted result is missing.');
+                }
+                // A restore error is Runner's own problem, never agent-loop's verdict: let it propagate.
+                $result = PersistedStageResult::restore($current->stageResult);
+                try {
+                    $gateway->submitStageResult($result);
+                } catch (StageResultRejected $refusal) {
+                    // Only agent-loop's typed, definitive refusal of this exact result counts. Any other failure
+                    // (I/O, locks, an open Attention) propagates and the result stays persisted.
+                    return $refusal->getMessage();
+                }
+
+                return null;
+            },
+        );
     }
 
     /**
