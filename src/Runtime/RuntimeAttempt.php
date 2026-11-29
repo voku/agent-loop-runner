@@ -257,7 +257,7 @@ final readonly class RuntimeAttempt
         }
         $result = [];
         foreach ($value as $observation) {
-            if (!is_string($observation) || trim($observation) === '' || strlen($observation) > StageResult::MAX_OBSERVATION_BYTES) {
+            if (!is_string($observation) || $observation === '' || trim($observation) === '' || strlen($observation) > StageResult::MAX_OBSERVATION_BYTES) {
                 throw new CorruptRuntimeJournal('Runtime journal completion observation is invalid.');
             }
             $result[] = $observation;
