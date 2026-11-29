@@ -12,6 +12,9 @@ use voku\AgentRecallCompiler\CompileRequest;
 use voku\AgentRecallCompiler\CompileResult;
 use voku\AgentLoop\Execution\ExecutionGateway;
 use voku\AgentLoop\Execution\ExecutionStateStore;
+use voku\AgentLoop\Run\GovernedRunStore;
+use voku\AgentLoop\Workflow\WorkflowLearningRecorder;
+use voku\AgentLearning\RunLearningDecisionStatus;
 use voku\AgentLoop\Workflow\ExecutionContractStore;
 use voku\AgentLoop\Workflow\HostFrontDoorCommand;
 use voku\AgentLoop\Workflow\TaskContractStore;
@@ -129,6 +132,49 @@ final class AgentLoopGatewayEndToEndTest extends TestCase
         self::assertSame($this->originalSource, file_get_contents($this->root . '/src/Foo.php'), 'Runner work must not mutate the user checkout.');
         self::assertSame('', $this->git(['diff', '--cached', '--name-only']), 'Runner work must not mutate the user index.');
         self::assertSame('', $this->git(['status', '--porcelain', '--untracked-files=no']), 'Tracked user checkout state must remain clean.');
+    }
+
+    public function testPassingReviewObservationFromTheMarkerReachesTheLearningDisposition(): void
+    {
+        $this->enterApprovedTask('standard');
+        $observation = 'known limit: Foo has no test for a missing constant';
+        $blindspot = 'follow-up: Foo::BUILT is not documented';
+
+        $projection = $this->coordinator(new ObservationHost([
+            'correctness-review' => [$observation],
+            'blindspot-review' => [$blindspot],
+        ]))->run('TASK-1');
+
+        self::assertTrue($projection->complete());
+        $run = (new GovernedRunStore($this->root))->find('TASK-1');
+        self::assertNotNull($run);
+        $recorded = (new WorkflowLearningRecorder($this->root))->reviewObservations($run);
+        self::assertSame([$observation, $blindspot], $recorded, 'Loop must hold every reviewer observation that Runner transported.');
+
+        // The Learning disposition at finish refuses to close it as no_durable_learning ...
+        try {
+            WorkflowLearningRecorder::assertObservationsDispositioned(RunLearningDecisionStatus::NO_DURABLE_LEARNING, $recorded, $run->runId);
+            self::fail('no_durable_learning must be refused while a review observation is undispositioned.');
+        } catch (\RuntimeException $exception) {
+            self::assertStringContainsString($observation, $exception->getMessage());
+        }
+        // ... and accepts it once it is routed to a follow-up or Findings.
+        WorkflowLearningRecorder::assertObservationsDispositioned(RunLearningDecisionStatus::FOLLOW_UP_REQUIRED, $recorded, $run->runId);
+    }
+
+    public function testObservationOnANonReviewStageIsRefusedByLoopNotSilentlyDropped(): void
+    {
+        $this->enterApprovedTask('standard');
+
+        try {
+            $this->coordinator(new ObservationHost(['builder' => ['the builder has an opinion']]))->run('TASK-1');
+            self::fail('Loop must refuse observations on a non-review stage.');
+        } catch (\RuntimeException $exception) {
+            self::assertStringContainsString('only review stages may record observations', $exception->getMessage());
+        }
+        $state = (new ExecutionStateStore($this->root))->find('TASK-1');
+        self::assertNotNull($state);
+        self::assertSame([], $state->reviewObservations());
     }
 
     public function testRealLoopAttentionCanResumeWithoutSecondManualRunnerCommand(): void
@@ -549,6 +595,46 @@ BASH;
         return $path;
     }
 
+    private function enterApprovedTask(string $profile): void
+    {
+        ob_start();
+        try {
+            self::assertSame(0, (new WorkflowPlanCommand($this->root))->run([
+                'TASK-1',
+                '--by', 'owner',
+                '--file', 'src/Foo.php',
+                '--goal', 'Prove runner orchestration.',
+                '--validation', 'php -l src/Foo.php',
+                '--base-commit', $this->base,
+            ]));
+            self::assertSame(0, (new WorkflowApproveCommand($this->root))->run([
+                'TASK-1',
+                '--revision', (string) (new TaskContractStore($this->root))->load('TASK-1')->revision,
+                '--by', 'owner',
+            ]));
+            self::assertSame(0, (new WorkflowExecutionProfileCommand($this->root))->run(['TASK-1', '--profile', $profile, '--by', 'owner']));
+            self::assertSame(0, (new HostFrontDoorCommand(
+                $this->root,
+                static function (CompileRequest $request): CompileResult {
+                    mkdir($request->outputDirectory, 0o775, true);
+                    file_put_contents($request->outputDirectory . '/meta.json', json_encode([
+                        'schema_version' => '1.0',
+                        'task_id' => 'TASK-1',
+                        'compilation_id' => 'fixture',
+                        'selected_guidance' => [],
+                        'selected_constraints' => [],
+                        'output_hashes' => [],
+                    ], JSON_THROW_ON_ERROR));
+                    file_put_contents($request->outputDirectory . '/system.md', "# Recall\nStay governed.\n");
+
+                    return new CompileResult($request->outputDirectory, 'fixture', str_repeat('a', 64));
+                },
+            ))->run('enter', ['TASK-1', '--format=json']));
+        } finally {
+            ob_end_clean();
+        }
+    }
+
     private function coordinator(HostAdapter $host): ExecutionCoordinator
     {
         $layout = new RunnerLayout($this->root);
@@ -746,6 +832,53 @@ final class ReviewRepairHost implements HostAdapter
                 'artifact_references' => $references,
                 'validation_references' => [],
             ], JSON_THROW_ON_ERROR) . "\n", '', false, $startedAt, '2026-01-01T00:01:00+00:00'),
+        );
+    }
+}
+
+/** Like OutcomeHost, and adds the configured observations to the completion marker of the named roles. */
+final class ObservationHost implements HostAdapter
+{
+    private int $executions = 0;
+
+    /** @param array<string, list<non-empty-string>> $observationsByRole */
+    public function __construct(private readonly array $observationsByRole)
+    {
+    }
+
+    public function id(): string
+    {
+        return 'fake';
+    }
+
+    public function probe(ProcessSupervisor $processSupervisor, string $workingDirectory, array $environment): HostAvailability
+    {
+        return new HostAvailability('fake', 'fake', '1', null);
+    }
+
+    public function execute(HostExecutionRequest $request, ProcessSupervisor $processSupervisor): HostExecutionResult
+    {
+        ++$this->executions;
+        $startedAt = '2026-01-01T00:00:00+00:00';
+        $request->observer->started(60_000 + $this->executions, $startedAt);
+        $mutating = in_array($request->roleId, ['investigator', 'builder', 'hardening'], true);
+        if ($request->roleId === 'builder') {
+            file_put_contents($request->workingDirectory . '/src/Foo.php', "<?php\nfinal class Foo { public const string BUILT = 'runner'; }\n");
+        }
+        $payload = [
+            'outcome' => $mutating ? 'completed' : 'pass',
+            'summary' => 'fixture ' . $request->roleId,
+            'artifact_references' => $request->roleId === 'investigator' ? [] : ['src/Foo.php'],
+            'validation_references' => [],
+        ];
+        $observations = $this->observationsByRole[(string) $request->roleId] ?? [];
+        if ($observations !== []) {
+            $payload['observations'] = $observations;
+        }
+
+        return new HostExecutionResult(
+            'fake',
+            new ProcessResult(0, 'AGENT_LOOP_STAGE_RESULT ' . json_encode($payload, JSON_THROW_ON_ERROR) . "\n", '', false, $startedAt, '2026-01-01T00:01:00+00:00'),
         );
     }
 }

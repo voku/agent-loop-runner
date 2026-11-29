@@ -473,6 +473,7 @@ final readonly class ExecutionCoordinator
                     [],
                     $envelope->summary,
                     $this->contextId($bundle, $attempt),
+                    observations: $envelope->observations,
                 );
                 $persisted = new RuntimeAttempt(
                     $attempt->taskId,
@@ -636,6 +637,12 @@ final readonly class ExecutionCoordinator
         if ($contextId !== null && (!is_string($contextId) || $contextId === '')) {
             throw new RuntimeException('INVALID_STAGE_RESULT: persisted context id is invalid.');
         }
+        // StageResult::toArray() writes `observations` only when there are some; a result persisted before Runner
+        // carried them has none.
+        $observations = $data['observations'] ?? [];
+        if (!is_array($observations) || !array_is_list($observations)) {
+            throw new RuntimeException('INVALID_STAGE_RESULT: persisted observations are invalid.');
+        }
 
         return new StageResult(
             $data['submission_id'],
@@ -651,11 +658,12 @@ final readonly class ExecutionCoordinator
             $validation,
             $data['summary'],
             $contextId,
+            observations: $this->strings($observations),
         );
     }
 
     /**
-     * @param array{outcome: non-empty-string, summary: non-empty-string, artifact_references: list<non-empty-string>, validation_references: list<non-empty-string>} $data
+     * @param array{outcome: non-empty-string, summary: non-empty-string, artifact_references: list<non-empty-string>, validation_references: list<non-empty-string>, observations?: list<non-empty-string>} $data
      */
     private function restoreEnvelope(array $data): CompletionEnvelope
     {
@@ -664,6 +672,7 @@ final readonly class ExecutionCoordinator
             $data['summary'],
             $data['artifact_references'],
             $data['validation_references'],
+            $data['observations'] ?? [],
         );
     }
 

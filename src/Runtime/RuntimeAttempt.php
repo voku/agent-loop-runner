@@ -6,6 +6,7 @@ namespace voku\AgentLoopRunner\Runtime;
 
 use DateTimeImmutable;
 use InvalidArgumentException;
+use voku\AgentLoop\Execution\StageResult;
 
 final readonly class RuntimeAttempt
 {
@@ -19,7 +20,7 @@ final readonly class RuntimeAttempt
      * @param non-empty-string|null $candidateRevision
      * @param array<string, mixed>|null $stageResult
      * @param array{pid?: int, started_at?: non-empty-string, exited_at?: non-empty-string, exit_code?: int, timed_out?: bool, stdout_log?: non-empty-string, stderr_log?: non-empty-string, stdout_sha256?: non-empty-string, stderr_sha256?: non-empty-string, stdout_truncated?: bool, stderr_truncated?: bool, process_fingerprint?: non-empty-string, model?: non-empty-string, reasoning_effort?: non-empty-string, abandoned_by?: non-empty-string, abandoned_reason?: non-empty-string, abandoned_at?: non-empty-string} $process
-     * @param array{outcome: non-empty-string, summary: non-empty-string, artifact_references: list<non-empty-string>, validation_references: list<non-empty-string>}|null $completionEnvelope
+     * @param array{outcome: non-empty-string, summary: non-empty-string, artifact_references: list<non-empty-string>, validation_references: list<non-empty-string>, observations?: list<non-empty-string>}|null $completionEnvelope
      */
     public function __construct(
         public string $taskId,
@@ -212,7 +213,7 @@ final readonly class RuntimeAttempt
     }
 
     /**
-     * @return array{outcome: non-empty-string, summary: non-empty-string, artifact_references: list<non-empty-string>, validation_references: list<non-empty-string>}|null
+     * @return array{outcome: non-empty-string, summary: non-empty-string, artifact_references: list<non-empty-string>, validation_references: list<non-empty-string>, observations?: list<non-empty-string>}|null
      */
     private static function completionEnvelope(mixed $value): ?array
     {
@@ -224,7 +225,8 @@ final readonly class RuntimeAttempt
         }
         $keys = array_keys($value);
         sort($keys);
-        if ($keys !== ['artifact_references', 'outcome', 'summary', 'validation_references']) {
+        if ($keys !== ['artifact_references', 'outcome', 'summary', 'validation_references']
+            && $keys !== ['artifact_references', 'observations', 'outcome', 'summary', 'validation_references']) {
             throw new CorruptRuntimeJournal('Runtime journal completion envelope fields are invalid.');
         }
         $outcome = $value['outcome'] ?? null;
@@ -233,12 +235,35 @@ final readonly class RuntimeAttempt
             throw new CorruptRuntimeJournal('Runtime journal completion envelope scalar fields are invalid.');
         }
 
-        return [
+        $envelope = [
             'outcome' => $outcome,
             'summary' => $summary,
             'artifact_references' => self::completionReferences($value['artifact_references'] ?? null),
             'validation_references' => self::completionReferences($value['validation_references'] ?? null),
         ];
+        if (array_key_exists('observations', $value)) {
+            $envelope['observations'] = self::completionObservations($value['observations']);
+        }
+
+        return $envelope;
+    }
+
+    /** @return non-empty-list<non-empty-string> */
+    private static function completionObservations(mixed $value): array
+    {
+        // An empty list is never written (CompletionEnvelope::toArray() omits it), so it is not a valid journal value.
+        if (!is_array($value) || !array_is_list($value) || $value === [] || count($value) > StageResult::MAX_OBSERVATIONS) {
+            throw new CorruptRuntimeJournal('Runtime journal completion observations are invalid.');
+        }
+        $result = [];
+        foreach ($value as $observation) {
+            if (!is_string($observation) || $observation === '' || trim($observation) === '' || strlen($observation) > StageResult::MAX_OBSERVATION_BYTES) {
+                throw new CorruptRuntimeJournal('Runtime journal completion observation is invalid.');
+            }
+            $result[] = $observation;
+        }
+
+        return $result;
     }
 
     /** @return list<non-empty-string> */

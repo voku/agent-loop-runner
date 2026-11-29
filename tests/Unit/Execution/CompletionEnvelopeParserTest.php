@@ -6,6 +6,7 @@ namespace voku\AgentLoopRunner\Tests\Unit\Execution;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use voku\AgentLoop\Execution\StageResult;
 use voku\AgentLoopRunner\Execution\CompletionEnvelopeParser;
 use voku\AgentLoopRunner\Execution\InvalidCompletionEnvelope;
 
@@ -20,6 +21,29 @@ final class CompletionEnvelopeParserTest extends TestCase
         self::assertSame('geprüft ✓', $result->summary);
         self::assertSame(['src/a.php'], $result->artifactReferences);
         self::assertSame(['composer ci'], $result->validationReferences);
+    }
+
+    public function testLegacyFourFieldMarkerCarriesNoObservations(): void
+    {
+        $result = (new CompletionEnvelopeParser())->parse(self::VALID, ['PASS']);
+        self::assertSame([], $result->observations);
+        self::assertArrayNotHasKey('observations', $result->toArray());
+    }
+
+    public function testOptionalObservationsAreTrimmedAndKeptInTheJournalForm(): void
+    {
+        $line = 'AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"ok","artifact_references":["src/a.php"],"validation_references":[],"observations":[" known limit: no Windows test ","nit: rename $x"]}';
+        $result = (new CompletionEnvelopeParser())->parse($line, ['PASS']);
+        self::assertSame(['known limit: no Windows test', 'nit: rename $x'], $result->observations);
+        self::assertSame(['known limit: no Windows test', 'nit: rename $x'], $result->toArray()['observations'] ?? null);
+    }
+
+    public function testEmptyObservationsListIsAcceptedAndOmittedFromTheJournalForm(): void
+    {
+        $line = 'AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"ok","artifact_references":[],"validation_references":[],"observations":[]}';
+        $result = (new CompletionEnvelopeParser())->parse($line, ['PASS']);
+        self::assertSame([], $result->observations);
+        self::assertArrayNotHasKey('observations', $result->toArray());
     }
 
     public function testHostileLookingValuesRemainData(): void
@@ -47,6 +71,14 @@ final class CompletionEnvelopeParserTest extends TestCase
         yield 'blank reference' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[""],"validation_references":[]}'];
         yield 'double spacing' => ['AGENT_LOOP_STAGE_RESULT  {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[]}'];
         yield 'array payload' => ['AGENT_LOOP_STAGE_RESULT []'];
+        yield 'observations object' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":{"a":"b"}}'];
+        yield 'observations string' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":"nit"}'];
+        yield 'blank observation' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":["  "]}'];
+        yield 'non-string observation' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":[1]}'];
+        yield 'oversized observation' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":["' . str_repeat('a', StageResult::MAX_OBSERVATION_BYTES + 1) . '"]}'];
+        yield 'too many observations' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":' . json_encode(array_fill(0, StageResult::MAX_OBSERVATIONS + 1, 'nit')) . '}'];
+        yield 'duplicate observations' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":["a"],"observations":["b"]}'];
+        yield 'observations plus extra field' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":[],"extra":true}'];
     }
 
     #[DataProvider('invalidOutput')]

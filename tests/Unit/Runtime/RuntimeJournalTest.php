@@ -170,6 +170,48 @@ final class RuntimeJournalTest extends TestCase
         (new RuntimeJournal($layout))->load('TASK');
     }
 
+    public function testRoundTripsCompletionEnvelopeObservations(): void
+    {
+        $journal = new RuntimeJournal(new RunnerLayout($this->root));
+        $attempt = new RuntimeAttempt('TASK-1', 'run-1', 1, 'sha256:plan', 'review', 1, 'codex', 'workspace-hash', 'submission-uuid', completionEnvelope: [
+            'outcome' => 'pass',
+            'summary' => 'fixture',
+            'artifact_references' => ['src/a.php'],
+            'validation_references' => [],
+            'observations' => ['known limit: untested on Windows'],
+        ]);
+        $journal->save($attempt);
+
+        self::assertSame(['known limit: untested on Windows'], $journal->load('TASK-1')?->completionEnvelope['observations'] ?? null);
+    }
+
+    /** @return iterable<string, array{mixed}> */
+    public static function corruptObservations(): iterable
+    {
+        yield 'empty list (never written)' => [[]];
+        yield 'object' => [['a' => 'b']];
+        yield 'blank entry' => [[' ']];
+        yield 'non-string entry' => [[1]];
+        yield 'oversized entry' => [[str_repeat('a', \voku\AgentLoop\Execution\StageResult::MAX_OBSERVATION_BYTES + 1)]];
+        yield 'too many entries' => [array_fill(0, \voku\AgentLoop\Execution\StageResult::MAX_OBSERVATIONS + 1, 'nit')];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('corruptObservations')]
+    public function testRejectsCorruptCompletionEnvelopeObservations(mixed $observations): void
+    {
+        $data = (new RuntimeAttempt('t', 'r', 1, 'p', 's', 1, 'h', 'w', 'i', completionEnvelope: [
+            'outcome' => 'pass',
+            'summary' => 'fixture',
+            'artifact_references' => [],
+            'validation_references' => [],
+        ]))->toArray();
+        self::assertIsArray($data['completion_envelope']);
+        $data['completion_envelope']['observations'] = $observations;
+
+        $this->expectException(CorruptRuntimeJournal::class);
+        RuntimeAttempt::fromArray($data);
+    }
+
     public function testRejectsUnknownFieldsAndStatuses(): void
     {
         $attempt = new RuntimeAttempt('t', 'r', 1, 'p', 's', 1, 'h', 'w', 'i');
