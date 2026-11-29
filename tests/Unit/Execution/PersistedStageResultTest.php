@@ -43,8 +43,13 @@ final class PersistedStageResultTest extends TestCase
     #[DataProvider('results')]
     public function testRestoreRoundTripsTheJournalFormExactly(StageResult $result): void
     {
-        $persisted = json_decode(json_encode($result->toArray(), JSON_THROW_ON_ERROR), true, 64, JSON_THROW_ON_ERROR);
-        self::assertIsArray($persisted);
+        $decoded = json_decode(json_encode($result->toArray(), JSON_THROW_ON_ERROR), true, 64, JSON_THROW_ON_ERROR);
+        self::assertIsArray($decoded);
+        $persisted = [];
+        foreach ($decoded as $key => $value) {
+            self::assertIsString($key);
+            $persisted[$key] = $value;
+        }
 
         self::assertSame($result->toArray(), PersistedStageResult::restore($persisted)->toArray());
     }
