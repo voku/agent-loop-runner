@@ -281,6 +281,50 @@ final class AgentLoopGatewayEndToEndTest extends TestCase
         self::assertNotSame($stageBefore, (new ExecutionGateway($this->root))->projection('TASK-1')->currentStageId);
     }
 
+    /**
+     * The whole #1120 path on released owners: the review prompt offers the marker field, a reviewer's observation
+     * survives a crash and restart, and agent-loop's real finish refuses no_durable_learning until it is dispositioned.
+     */
+    public function testRunnerDrivenReviewObservationIsDispositionedByFinishAfterARestart(): void
+    {
+        $this->enterApprovedTask('standard', realRecall: true);
+        $observation = 'known limit: Foo::BUILT has no test';
+        $host = new ObservationHost(['correctness-review' => [$observation]]);
+        try {
+            // The third persisted agent result is correctness-review (after investigate and build).
+            $this->coordinator($host, new ThrowAtBoundaryHook('after_result_persisted', 3))->run('TASK-1');
+            self::fail('Expected the injected crash in the correctness review.');
+        } catch (InjectedBoundaryCrash) {
+        }
+        $projection = $this->coordinator($host)->resume('TASK-1');
+        self::assertTrue($projection->complete());
+        self::assertStringContainsString(',"validation_references":[],"observations":[]}', $host->prompts['correctness-review'] ?? '', 'The released review prompt offers the marker field.');
+        self::assertStringNotContainsString('"observations"', $host->prompts['builder'] ?? 'missing', 'A non-review stage is not offered the field.');
+
+        $this->adoptCandidate($projection->runId);
+        $this->finish(['TASK-1', '--reviewed-report-sha256', $this->reviewedReportSha256(), '--by', 'owner', '--format=json']);
+
+        $refused = $this->finish(['TASK-1', '--learning', 'no_durable_learning', '--by', 'owner', '--format=json'], expectSuccess: false);
+        self::assertStringContainsString($observation, json_encode($refused, JSON_THROW_ON_ERROR), 'finish names the undispositioned observation.');
+        self::assertNotTrue($refused['complete'] ?? null);
+
+        $closed = $this->finish(['TASK-1', '--learning', 'follow_up_required', '--follow-up-ref', 'https://github.com/voku/agent-loop/issues/1120', '--by', 'owner', '--format=json']);
+        self::assertTrue($closed['complete'] ?? null, 'Routing the observation to a follow-up lets finish close the Run.');
+    }
+
+    public function testWithoutAnObservationTheSameRunClosesAsNoDurableLearning(): void
+    {
+        $this->enterApprovedTask('standard', realRecall: true);
+        $projection = $this->coordinator(new ObservationHost([]))->run('TASK-1');
+        self::assertTrue($projection->complete());
+
+        $this->adoptCandidate($projection->runId);
+        $this->finish(['TASK-1', '--reviewed-report-sha256', $this->reviewedReportSha256(), '--by', 'owner', '--format=json']);
+
+        $closed = $this->finish(['TASK-1', '--learning', 'no_durable_learning', '--by', 'owner', '--format=json']);
+        self::assertTrue($closed['complete'] ?? null, 'The refusal above is caused by the observation, not by Runner-driven execution.');
+    }
+
     public function testRealLoopAttentionCanResumeWithoutSecondManualRunnerCommand(): void
     {
         $taskId = 'TASK-HUMAN-RESUME';
@@ -699,7 +743,52 @@ BASH;
         return $path;
     }
 
-    private function enterApprovedTask(string $profile): void
+    /** finish's next action names the exact blind-spot report digest that the acknowledgement must bind to. */
+    private function reviewedReportSha256(): string
+    {
+        $next = $this->finish(['TASK-1', '--format=json'])['next_action'] ?? null;
+        self::assertIsString($next);
+        if (preg_match('/--reviewed-report-sha256 (sha256:[0-9a-f]{64})/', $next, $match) !== 1) {
+            self::fail('finish did not ask for the review acknowledgement: ' . $next);
+        }
+
+        return $match[1];
+    }
+
+    /** Runner leaves the reviewed candidate in its Run worktree; adopting it into the checkout is the operator's step. */
+    private function adoptCandidate(string $runId): void
+    {
+        $worktree = (new RunnerLayout($this->root))->worktree('TASK-1', $runId);
+        self::assertTrue(copy($worktree . '/src/Foo.php', $this->root . '/src/Foo.php'));
+    }
+
+    /**
+     * @param list<string> $arguments
+     * @return array<string, mixed>
+     */
+    private function finish(array $arguments, bool $expectSuccess = true): array
+    {
+        ob_start();
+        try {
+            $exit = (new HostFrontDoorCommand($this->root))->run('finish', $arguments);
+        } finally {
+            $output = (string) ob_get_clean();
+        }
+        $decoded = json_decode($output, true, 512, JSON_THROW_ON_ERROR);
+        self::assertIsArray($decoded);
+        if ($expectSuccess) {
+            self::assertArrayNotHasKey('error', $decoded, $output);
+        }
+        $result = [];
+        foreach ($decoded as $key => $value) {
+            $result[(string) $key] = $value;
+        }
+        $result['exit'] = $exit;
+
+        return $result;
+    }
+
+    private function enterApprovedTask(string $profile, bool $realRecall = false): void
     {
         ob_start();
         try {
@@ -717,7 +806,8 @@ BASH;
                 '--by', 'owner',
             ]));
             self::assertSame(0, (new WorkflowExecutionProfileCommand($this->root))->run(['TASK-1', '--profile', $profile, '--by', 'owner']));
-            self::assertSame(0, (new HostFrontDoorCommand(
+            // The fixture compile skips the validation plan, which finish's deterministic blind-spot gate requires.
+            self::assertSame(0, ($realRecall ? new HostFrontDoorCommand($this->root) : new HostFrontDoorCommand(
                 $this->root,
                 static function (CompileRequest $request): CompileResult {
                     mkdir($request->outputDirectory, 0o775, true);
@@ -946,6 +1036,9 @@ final class ObservationHost implements HostAdapter
 {
     private int $executions = 0;
 
+    /** @var array<string, string> the last prompt each role received */
+    public array $prompts = [];
+
     /** @param array<string, list<non-empty-string>> $observationsByRole */
     public function __construct(private readonly array $observationsByRole)
     {
@@ -964,6 +1057,7 @@ final class ObservationHost implements HostAdapter
     public function execute(HostExecutionRequest $request, ProcessSupervisor $processSupervisor): HostExecutionResult
     {
         ++$this->executions;
+        $this->prompts[(string) $request->roleId] = $request->prompt;
         $startedAt = '2026-01-01T00:00:00+00:00';
         $request->observer->started(60_000 + $this->executions, $startedAt);
         $mutating = in_array($request->roleId, ['investigator', 'builder', 'hardening'], true);
@@ -988,15 +1082,18 @@ final class ObservationHost implements HostAdapter
     }
 }
 
-final readonly class ThrowAtBoundaryHook implements CoordinatorHook
+final class ThrowAtBoundaryHook implements CoordinatorHook
 {
-    public function __construct(private string $boundary)
+    private int $seen = 0;
+
+    /** @param positive-int $occurrence crash on this occurrence of the boundary */
+    public function __construct(private readonly string $boundary, private readonly int $occurrence = 1)
     {
     }
 
     public function reached(string $boundary): void
     {
-        if ($boundary === $this->boundary) {
+        if ($boundary === $this->boundary && ++$this->seen === $this->occurrence) {
             throw new InjectedBoundaryCrash();
         }
     }

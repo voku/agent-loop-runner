@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Tests
+
+- An end-to-end test now drives the whole review-observation path through agent-loop's real `finish` (voku/agent-loop#1120), on agent-loop 0.21.2 and with the real Recall compile:
+  - the released review prompt offers the `observations` marker field, and a non-review stage is not offered it;
+  - a correctness reviewer's observation survives a crash after its result is persisted, and is resubmitted on `resume`;
+  - after the candidate is adopted and the review acknowledged, `finish` refuses `no_durable_learning` and names the observation, then closes with `follow_up_required`.
+
+  A negative control runs the identical Run without an observation and closes it as `no_durable_learning`. If observations are dropped on restore or on the live path, the test fails: `finish` would otherwise close the Run silently.
+- The dev lock moves to `voku/agent-loop` 0.21.2. The `^0.21.1` requirement is unchanged.
+
 ## [0.1.15] - 2026-11-29
 
 ### Changed
