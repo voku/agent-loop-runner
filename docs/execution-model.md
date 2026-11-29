@@ -177,4 +177,4 @@ A `result_persisted` record can outlive its Run: agent-loop approved a new Contr
 - it removes the Run worktree, which it still refuses when the worktree has changes;
 - it writes the unchanged record, together with the projection's Run, Contract revision and plan digest, to `.agent-loop-runner/runtime/retired/`, and only then removes the record.
 
-The retired copy is Runner-private evidence. Runner never submits the stale result, and nothing changes for agent-loop.
+The retired copy is Runner-private evidence. Runner never submits the stale result. Reading the projection is the same call `status` and `run` make: if the superseding Run's plan or execution state is not prepared yet, agent-loop prepares it, and that can happen before `cleanup` refuses a dirty worktree. Nothing else changes for agent-loop.
