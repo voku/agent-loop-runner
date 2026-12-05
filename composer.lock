@@ -1193,16 +1193,16 @@
         },
         {
             "name": "voku/agent-loop",
-            "version": "0.21.9",
+            "version": "0.21.11",
             "source": {
                 "type": "git",
                 "url": "https://github.com/voku/agent-loop.git",
-                "reference": "c945e2e44bc33314c4a77abf275aa51484c2a9cb"
+                "reference": "a1f35a45aff79d843b9272d72035fbfea4b72ca8"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/voku/agent-loop/zipball/c945e2e44bc33314c4a77abf275aa51484c2a9cb",
-                "reference": "c945e2e44bc33314c4a77abf275aa51484c2a9cb",
+                "url": "https://api.github.com/repos/voku/agent-loop/zipball/a1f35a45aff79d843b9272d72035fbfea4b72ca8",
+                "reference": "a1f35a45aff79d843b9272d72035fbfea4b72ca8",
                 "shasum": ""
             },
             "require": {
@@ -1210,10 +1210,11 @@
                 "php": "^8.3",
                 "voku/agent-edit": "^0.8.3",
                 "voku/agent-kanban": "^0.4.11",
-                "voku/agent-learning": "^0.23.4",
-                "voku/agent-map": "^0.26.0",
-                "voku/agent-recall-compiler": "^0.29.20",
+                "voku/agent-learning": "^0.23.4 || ^0.24.0 || ^0.25.0",
+                "voku/agent-map": "^0.26.3",
+                "voku/agent-recall-compiler": "^0.29.23",
                 "voku/agent-session": "^0.7.4",
+                "voku/agent-skills": "^0.2.0",
                 "voku/portable-utf8": "^6.1"
             },
             "require-dev": {
@@ -1278,21 +1279,21 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-02T13:55:56+00:00",
-            "published-time": "2026-12-02T14:04:29+00:00"
+            "time": "2026-12-04T08:14:19+00:00",
+            "published-time": "2026-12-04T08:25:53+00:00"
         },
         {
             "name": "voku/agent-map",
-            "version": "0.26.2",
+            "version": "0.26.3",
             "source": {
                 "type": "git",
                 "url": "https://github.com/voku/agent-map.git",
-                "reference": "72af708e2bd6f827fe2a72142fef0ae080e17dc6"
+                "reference": "39afd616290699d16856644e53888c97682e10fd"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/voku/agent-map/zipball/72af708e2bd6f827fe2a72142fef0ae080e17dc6",
-                "reference": "72af708e2bd6f827fe2a72142fef0ae080e17dc6",
+                "url": "https://api.github.com/repos/voku/agent-map/zipball/39afd616290699d16856644e53888c97682e10fd",
+                "reference": "39afd616290699d16856644e53888c97682e10fd",
                 "shasum": ""
             },
             "require": {
@@ -1356,21 +1357,21 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-02T13:27:31+00:00",
-            "published-time": "2026-12-02T13:53:15+00:00"
+            "time": "2026-12-02T23:23:32+00:00",
+            "published-time": "2026-12-02T23:33:41+00:00"
         },
         {
             "name": "voku/agent-recall-compiler",
-            "version": "0.29.21",
+            "version": "0.29.23",
             "source": {
                 "type": "git",
                 "url": "https://github.com/voku/agent-recall-compiler.git",
-                "reference": "b94d7f8a3a7f6526f4818f96785a1c289487de2c"
+                "reference": "73a290a55e10c79eb3adb3a64a37a58081d30559"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/voku/agent-recall-compiler/zipball/b94d7f8a3a7f6526f4818f96785a1c289487de2c",
-                "reference": "b94d7f8a3a7f6526f4818f96785a1c289487de2c",
+                "url": "https://api.github.com/repos/voku/agent-recall-compiler/zipball/73a290a55e10c79eb3adb3a64a37a58081d30559",
+                "reference": "73a290a55e10c79eb3adb3a64a37a58081d30559",
                 "shasum": ""
             },
             "require": {
@@ -1427,8 +1428,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-01T10:42:19+00:00",
-            "published-time": "2026-12-01T10:44:06+00:00"
+            "time": "2026-12-04T07:34:20+00:00",
+            "published-time": "2026-12-04T07:38:12+00:00"
         },
         {
             "name": "voku/agent-session",
@@ -1500,6 +1501,48 @@
             ],
             "time": "2026-11-29T14:26:48+00:00",
             "published-time": "2026-11-29T14:31:05+00:00"
+        },
+        {
+            "name": "voku/agent-skills",
+            "version": "v0.2.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/voku/agent-skills.git",
+                "reference": "2bdc9f039b88147ea439e2207f136df6df10a766"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/voku/agent-skills/zipball/2bdc9f039b88147ea439e2207f136df6df10a766",
+                "reference": "2bdc9f039b88147ea439e2207f136df6df10a766",
+                "shasum": ""
+            },
+            "type": "library",
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "description": "Portable, tool-neutral engineering skills for coding agents.",
+            "homepage": "https://github.com/voku/agent-skills",
+            "keywords": [
+                "agent-loop",
+                "agent-skills",
+                "ai-agents",
+                "coding-agents",
+                "developer-tools",
+                "engineering"
+            ],
+            "support": {
+                "issues": "https://github.com/voku/agent-skills/issues",
+                "source": "https://github.com/voku/agent-skills"
+            },
+            "funding": [
+                {
+                    "url": "https://github.com/voku",
+                    "type": "github"
+                }
+            ],
+            "time": "2026-12-02T12:14:06+00:00",
+            "published-time": "2026-12-02T12:21:49+00:00"
         },
         {
             "name": "voku/portable-ascii",
