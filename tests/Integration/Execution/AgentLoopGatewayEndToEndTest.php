@@ -156,13 +156,14 @@ final class AgentLoopGatewayEndToEndTest extends TestCase
 
         // The Learning disposition at finish refuses to close it as no_durable_learning ...
         try {
-            WorkflowLearningRecorder::assertObservationsDispositioned(RunLearningDecisionStatus::NO_DURABLE_LEARNING, $recorded, $run->runId);
+            WorkflowLearningRecorder::assertObservationsDispositioned(RunLearningDecisionStatus::NO_DURABLE_LEARNING, $recorded, $run->runId, null);
             self::fail('no_durable_learning must be refused while a review observation is undispositioned.');
         } catch (\RuntimeException $exception) {
             self::assertStringContainsString($observation, $exception->getMessage());
         }
-        // ... and accepts it once it is routed to a follow-up or Findings.
-        WorkflowLearningRecorder::assertObservationsDispositioned(RunLearningDecisionStatus::FOLLOW_UP_REQUIRED, $recorded, $run->runId);
+        // ... and accepts it once it is routed to a follow-up or Findings, or closed with a stated reason.
+        WorkflowLearningRecorder::assertObservationsDispositioned(RunLearningDecisionStatus::FOLLOW_UP_REQUIRED, $recorded, $run->runId, null);
+        WorkflowLearningRecorder::assertObservationsDispositioned(RunLearningDecisionStatus::NO_DURABLE_LEARNING, $recorded, $run->runId, 'The observations repeat an already tracked follow-up.');
     }
 
     public function testObservationOnANonReviewStageIsRefusedByLoopNotSilentlyDropped(): void
