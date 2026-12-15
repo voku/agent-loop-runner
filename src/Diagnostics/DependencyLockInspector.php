@@ -114,7 +114,8 @@ final readonly class DependencyLockInspector
         if (!is_file($manifestPath)) {
             return 'vendor';
         }
-        $vendorDir = $this->readJson($manifestPath)['config']['vendor-dir'] ?? 'vendor';
+        $config = $this->readJson($manifestPath)['config'] ?? null;
+        $vendorDir = is_array($config) ? ($config['vendor-dir'] ?? 'vendor') : 'vendor';
         if (
             !is_string($vendorDir)
             || preg_match('~\A[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*\z~', $vendorDir) !== 1
@@ -162,14 +163,30 @@ final readonly class DependencyLockInspector
             if (!is_array($package) || !is_string($package['name'] ?? null) || !is_string($package['version'] ?? null)) {
                 throw new RuntimeException($label . ' has an entry without a name or version');
             }
-            $reference = $package['source']['reference'] ?? $package['dist']['reference'] ?? null;
             $byName[strtolower($package['name'])] = [
                 'version' => $package['version'],
-                'reference' => is_string($reference) && $reference !== '' ? $reference : null,
+                'reference' => $this->reference($package),
             ];
         }
 
         return $byName;
+    }
+
+    /**
+     * The source reference, else the dist reference; null when neither is a non-empty string.
+     *
+     * @param array<mixed> $package
+     */
+    private function reference(array $package): ?string
+    {
+        foreach (['source', 'dist'] as $origin) {
+            $part = $package[$origin] ?? null;
+            if (is_array($part) && is_string($part['reference'] ?? null) && $part['reference'] !== '') {
+                return $part['reference'];
+            }
+        }
+
+        return null;
     }
 
     /** @param array{version: string, reference: string|null} $package */

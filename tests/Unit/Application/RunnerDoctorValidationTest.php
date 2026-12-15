@@ -54,9 +54,11 @@ final class RunnerDoctorValidationTest extends TestCase
         [$exit, $data] = $this->doctor([]);
 
         self::assertSame(0, $exit, 'Dependency drift is advisory.');
-        self::assertSame('drift', $data['dependencies']['status'] ?? null);
-        self::assertSame([['name' => 'acme/a', 'locked' => '2.0.0', 'installed' => '1.0.0']], $data['dependencies']['changed'] ?? null);
-        self::assertSame('composer install', $data['dependencies']['repair'] ?? null);
+        $dependencies = $data['dependencies'] ?? null;
+        self::assertIsArray($dependencies);
+        self::assertSame('drift', $dependencies['status'] ?? null);
+        self::assertSame([['name' => 'acme/a', 'locked' => '2.0.0', 'installed' => '1.0.0']], $dependencies['changed'] ?? null);
+        self::assertSame('composer install', $dependencies['repair'] ?? null);
     }
 
     public function testDoctorTaskReportsValidationAndIsReadOnly(): void

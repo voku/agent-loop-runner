@@ -86,7 +86,9 @@ final class DependencyLockInspectorTest extends TestCase
         $result = $this->inspect();
         self::assertSame('drift', $result['status']);
         self::assertSame(DependencyLockInspector::MAX_LISTED + 5, $result['missing_count'] ?? null);
-        self::assertCount(DependencyLockInspector::MAX_LISTED, $result['missing'] ?? []);
+        $missing = $result['missing'] ?? null;
+        self::assertIsArray($missing);
+        self::assertCount(DependencyLockInspector::MAX_LISTED, $missing);
     }
 
     public function testWithoutAnInstallTheRepairIsNamed(): void
@@ -133,7 +135,9 @@ final class DependencyLockInspectorTest extends TestCase
 
         $result = $this->inspect();
         self::assertSame('not_inspectable', $result['status']);
-        self::assertStringStartsWith('installed.json is not valid JSON: ', $result['reason'] ?? '');
+        $reason = $result['reason'] ?? null;
+        self::assertIsString($reason);
+        self::assertStringStartsWith('installed.json is not valid JSON: ', $reason);
     }
 
     public function testAMalformedPackageEntryIsNotInspectable(): void
