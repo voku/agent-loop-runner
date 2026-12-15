@@ -45,6 +45,20 @@ final class RunnerDoctorValidationTest extends TestCase
         self::assertArrayNotHasKey('validation', $data);
     }
 
+    public function testDoctorReportsDependencyDriftWithoutChangingTheExitCode(): void
+    {
+        file_put_contents($this->root . '/composer.lock', json_encode(['packages' => [['name' => 'acme/a', 'version' => '2.0.0']], 'packages-dev' => []], JSON_THROW_ON_ERROR));
+        mkdir($this->root . '/vendor/composer', 0o775, true);
+        file_put_contents($this->root . '/vendor/composer/installed.json', json_encode(['packages' => [['name' => 'acme/a', 'version' => '1.0.0']], 'dev' => true], JSON_THROW_ON_ERROR));
+
+        [$exit, $data] = $this->doctor([]);
+
+        self::assertSame(0, $exit, 'Dependency drift is advisory.');
+        self::assertSame('drift', $data['dependencies']['status'] ?? null);
+        self::assertSame([['name' => 'acme/a', 'locked' => '2.0.0', 'installed' => '1.0.0']], $data['dependencies']['changed'] ?? null);
+        self::assertSame('composer install', $data['dependencies']['repair'] ?? null);
+    }
+
     public function testDoctorTaskReportsValidationAndIsReadOnly(): void
     {
         $this->plan(['php -v', 'php vendor/bin/phpunit tests', "php -r 'echo 1;'"]);
