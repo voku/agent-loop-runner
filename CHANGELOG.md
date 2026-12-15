@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `doctor` now warns when the installed Composer packages drift from `composer.lock` (#144). It compares each locked package's version and source reference with `vendor/composer/installed.json` (honouring `config.vendor-dir` and `--no-dev` installs) and reports `ok`, `drift` with bounded lists of missing, changed and unexpected packages, `not_installed`, `no_lock` or `not_inspectable`. Like the validation check, it is advisory: it installs nothing and never changes the exit code. Before this, a checkout after a branch switch could run validation against a stale `vendor/` without any warning.
+
 ### Fixed
 
 - The README Requirements table now states the `voku/agent-loop` `^0.21.1` constraint that `composer.json` requires, instead of the stale `^0.20.45`. A unit test (`tests/Unit/ReadmeRequirementsTest.php`) fails whenever the two disagree again.

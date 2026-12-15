@@ -11,6 +11,7 @@ use voku\AgentLoop\Execution\ExecutionGateway;
 use voku\AgentLoopRunner\Config\RunnerConfig;
 use voku\AgentLoopRunner\Execution\WaitingForAttention;
 use voku\AgentLoop\Execution\ExecutionProjection;
+use voku\AgentLoopRunner\Diagnostics\DependencyLockInspector;
 use voku\AgentLoopRunner\Diagnostics\ValidationCommandInspector;
 use voku\AgentLoopRunner\Git\GitCommand;
 use voku\AgentLoopRunner\Host\AgyHostAdapter;
@@ -72,6 +73,8 @@ final readonly class RunnerApplication
         }
         $checks['roles'] = $roles;
         $exit = in_array('missing', $checks, true) ? ExitCode::TRANSITION_REJECTED : ExitCode::OK;
+        // Advisory only: a stale vendor/ is reported, never repaired, and never changes the exit code.
+        $checks['dependencies'] = (new DependencyLockInspector())->inspect($this->projectRoot);
         if ($taskId !== null) {
             $checks['validation'] = $this->validationAdvisory($supervisor, $taskId);
         }
