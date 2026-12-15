@@ -151,6 +151,44 @@ final class DependencyLockInspectorTest extends TestCase
         ], $this->inspect());
     }
 
+    public function testInstalledMetadataWithoutAnInstallModeIsNotInspectable(): void
+    {
+        $this->lock([$this->package('acme/a', '1.0.0', 'aaa')], [$this->package('acme/dev', '2.0.0', 'ddd')]);
+        file_put_contents($this->root . '/vendor/composer/installed.json', json_encode([$this->package('acme/a', '1.0.0', 'aaa')], JSON_THROW_ON_ERROR));
+
+        self::assertSame([
+            'status' => 'not_inspectable',
+            'reason' => 'vendor/composer/installed.json does not record whether dev packages were installed',
+        ], $this->inspect());
+    }
+
+    public function testALockWithoutAPackagesListIsNotInspectable(): void
+    {
+        file_put_contents($this->root . '/composer.lock', json_encode(['packages-dev' => [$this->package('acme/dev', '2.0.0', 'ddd')]], JSON_THROW_ON_ERROR));
+        $this->installed([]);
+
+        self::assertSame(['status' => 'not_inspectable', 'reason' => 'composer.lock has no packages list'], $this->inspect());
+    }
+
+    public function testAnEmptyPackagesListIsValid(): void
+    {
+        $this->lock([]);
+        $this->installed([]);
+
+        self::assertSame(['status' => 'ok'], $this->inspect());
+    }
+
+    public function testANameThatIsNotVendorSlashNameIsNotInspectable(): void
+    {
+        $this->lock([$this->package('123', '1.0.0', 'aaa'), $this->package('456', '1.0.0', 'bbb')]);
+        $this->installed([$this->package('123', '2.0.0', 'ccc'), $this->package('456', '2.0.0', 'ddd')]);
+
+        self::assertSame([
+            'status' => 'not_inspectable',
+            'reason' => 'composer.lock packages has an entry whose name is not vendor/name',
+        ], $this->inspect());
+    }
+
     /** @return array<string, mixed> */
     private function inspect(): array
     {

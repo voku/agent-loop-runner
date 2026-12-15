@@ -56,10 +56,17 @@ final readonly class DependencyLockInspector
 
         try {
             $installed = $this->readJson($installedPath);
-            // Composer 2 wraps the list and records whether dev packages were installed.
-            $installedPackages = array_is_list($installed) ? $installed : ($installed['packages'] ?? null);
-            $devInstalled = array_is_list($installed) ? true : ($installed['dev'] ?? true) !== false;
-            $locked = $this->packages($lock['packages'] ?? [], 'composer.lock packages');
+            // Composer 2 wraps the list and records whether dev packages were installed. A bare list
+            // (Composer 1) does not say, so a missing dev package could be a correct --no-dev install.
+            if (array_is_list($installed) || !array_key_exists('dev', $installed) || !is_bool($installed['dev'])) {
+                throw new RuntimeException($vendorDir . '/composer/installed.json does not record whether dev packages were installed');
+            }
+            $installedPackages = $installed['packages'] ?? null;
+            $devInstalled = $installed['dev'];
+            if (!array_key_exists('packages', $lock)) {
+                throw new RuntimeException('composer.lock has no packages list');
+            }
+            $locked = $this->packages($lock['packages'], 'composer.lock packages');
             if ($devInstalled) {
                 $locked += $this->packages($lock['packages-dev'] ?? [], 'composer.lock packages-dev');
             }
@@ -162,6 +169,10 @@ final readonly class DependencyLockInspector
         foreach ($packages as $package) {
             if (!is_array($package) || !is_string($package['name'] ?? null) || !is_string($package['version'] ?? null)) {
                 throw new RuntimeException($label . ' has an entry without a name or version');
+            }
+            // A Composer package name is vendor/name; the slash also keeps it from becoming an integer map key.
+            if (preg_match('~\A[^/\s]+/[^/\s]+\z~', $package['name']) !== 1) {
+                throw new RuntimeException($label . ' has an entry whose name is not vendor/name');
             }
             $byName[strtolower($package['name'])] = [
                 'version' => $package['version'],
