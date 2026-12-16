@@ -30,7 +30,7 @@ final readonly class CompletionEnvelope
      * The journal form. `observations` and `findings` are present only when there are some, so an envelope without
      * them keeps the four-field shape that earlier Runner versions wrote and read.
      *
-     * @return array{outcome: non-empty-string, summary: non-empty-string, artifact_references: list<non-empty-string>, validation_references: list<non-empty-string>, observations?: list<non-empty-string>, findings?: list<array{id: string, severity: string, message: string, evidence: list<string>}>}
+     * @return array{outcome: non-empty-string, summary: non-empty-string, artifact_references: list<non-empty-string>, validation_references: list<non-empty-string>, observations?: list<non-empty-string>, findings?: non-empty-list<array{id: string, severity: string, message: string, evidence: list<string>}>}
      */
     public function toArray(): array
     {
