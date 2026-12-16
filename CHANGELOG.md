@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.19] - 2026-12-16
+
 ### Changed
 
 - Requires `voku/agent-loop` `^0.21.49` (was `^0.21.47`); the lock now also carries `voku/agent-skills` 0.3.3, which agent-loop 0.21.49 requires. agent-loop 0.21.49 makes `quick` report Contract scope that the map does not index as `quick.scope_not_indexed`, as `enter` does.
