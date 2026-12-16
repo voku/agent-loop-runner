@@ -299,7 +299,7 @@ final class AgentLoopGatewayEndToEndTest extends TestCase
         }
         $projection = $this->coordinator($host)->resume('TASK-1');
         self::assertTrue($projection->complete());
-        self::assertStringContainsString(',"validation_references":[],"observations":[]}', $host->prompts['correctness-review'] ?? '', 'The released review prompt offers the marker field.');
+        self::assertStringContainsString(',"validation_references":[],"observations":[],"findings":[]}', $host->prompts['correctness-review'] ?? '', 'The released review prompt offers the marker fields.');
         self::assertStringNotContainsString('"observations"', $host->prompts['builder'] ?? 'missing', 'A non-review stage is not offered the field.');
 
         $this->adoptCandidate($projection->runId);

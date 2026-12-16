@@ -6,6 +6,8 @@ namespace voku\AgentLoopRunner\Tests\Unit\Execution;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use voku\AgentRecallCompiler\Review\BlindSpotFinding;
+use voku\AgentRecallCompiler\Review\ReviewSeverity;
 use RuntimeException;
 use voku\AgentLoop\Execution\StageOutcome;
 use voku\AgentLoop\Execution\StageResult;
@@ -37,6 +39,7 @@ final class PersistedStageResultTest extends TestCase
             '  reviewed — ✓ ',
             'runner-context:sha256:ctx',
             observations: ['known limit: no Windows test', 'nit: rename $x'],
+            findings: [new BlindSpotFinding('F1', ReviewSeverity::WARN, 'Budget 0 admits one target.', ['src/a.php:3'])],
         )];
     }
 

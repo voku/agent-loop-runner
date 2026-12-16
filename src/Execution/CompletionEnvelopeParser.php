@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace voku\AgentLoopRunner\Execution;
 
+use InvalidArgumentException;
 use JsonException;
 use voku\AgentLoop\Execution\StageResult;
+use voku\AgentRecallCompiler\Review\BlindSpotFinding;
 
 final readonly class CompletionEnvelopeParser
 {
@@ -59,8 +61,10 @@ final readonly class CompletionEnvelopeParser
         $expectedKeys = ['artifact_references', 'outcome', 'summary', 'validation_references'];
         $keys = array_keys($payload);
         sort($keys);
-        // `observations` is optional, so a marker written to the original four-field protocol still parses.
-        if ($keys !== $expectedKeys && $keys !== ['artifact_references', 'observations', 'outcome', 'summary', 'validation_references']) {
+        // `observations` and `findings` are optional, so a marker written to the original four-field protocol still parses.
+        $optional = array_values(array_diff($keys, $expectedKeys));
+        if (array_values(array_intersect($keys, $expectedKeys)) !== $expectedKeys
+            || array_diff($optional, ['findings', 'observations']) !== []) {
             throw new InvalidCompletionEnvelope('INVALID_STAGE_RESULT: completion payload fields do not match the protocol.');
         }
 
@@ -83,7 +87,31 @@ final readonly class CompletionEnvelopeParser
             $this->references($payload['artifact_references'], 'artifact_references'),
             $this->references($payload['validation_references'], 'validation_references'),
             array_key_exists('observations', $payload) ? $this->observations($payload['observations']) : [],
+            array_key_exists('findings', $payload) ? $this->findings($payload['findings']) : [],
         );
+    }
+
+    /**
+     * Each entry is one typed review finding, decoded by agent-loop's own StageResult rules. Whether this stage and
+     * outcome may carry findings is agent-loop's decision when it accepts the result, not the parser's.
+     *
+     * @return list<BlindSpotFinding>
+     */
+    private function findings(mixed $value): array
+    {
+        if (!is_array($value) || !array_is_list($value) || count($value) > StageResult::MAX_FINDINGS) {
+            throw new InvalidCompletionEnvelope('INVALID_STAGE_RESULT: findings must be a bounded list.');
+        }
+        $findings = [];
+        foreach ($value as $finding) {
+            try {
+                $findings[] = StageResult::findingFromArray($finding);
+            } catch (InvalidArgumentException $exception) {
+                throw new InvalidCompletionEnvelope('INVALID_STAGE_RESULT: ' . $exception->getMessage(), 0, $exception);
+            }
+        }
+
+        return $findings;
     }
 
     /**

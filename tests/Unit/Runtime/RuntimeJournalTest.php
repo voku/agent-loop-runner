@@ -179,10 +179,37 @@ final class RuntimeJournalTest extends TestCase
             'artifact_references' => ['src/a.php'],
             'validation_references' => [],
             'observations' => ['known limit: untested on Windows'],
+            'findings' => [['id' => 'F1', 'severity' => 'WARN', 'message' => 'Budget 0 admits one target.', 'evidence' => ['src/a.php:3']]],
         ]);
         $journal->save($attempt);
 
         self::assertSame(['known limit: untested on Windows'], $journal->load('TASK-1')?->completionEnvelope['observations'] ?? null);
+        self::assertSame([['id' => 'F1', 'severity' => 'WARN', 'message' => 'Budget 0 admits one target.', 'evidence' => ['src/a.php:3']]], $journal->load('TASK-1')?->completionEnvelope['findings'] ?? null);
+    }
+
+    /** @return iterable<string, array{mixed}> */
+    public static function corruptFindings(): iterable
+    {
+        yield 'empty list (never written)' => [[]];
+        yield 'object' => [['a' => 'b']];
+        yield 'unknown severity' => [[['id' => 'F1', 'severity' => 'high', 'message' => 'm', 'evidence' => []]]];
+        yield 'text entry' => [['F1 WARN m']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('corruptFindings')]
+    public function testRejectsCorruptCompletionEnvelopeFindings(mixed $findings): void
+    {
+        $data = (new RuntimeAttempt('t', 'r', 1, 'p', 's', 1, 'h', 'w', 'i', completionEnvelope: [
+            'outcome' => 'pass',
+            'summary' => 'fixture',
+            'artifact_references' => [],
+            'validation_references' => [],
+        ]))->toArray();
+        self::assertIsArray($data['completion_envelope']);
+        $data['completion_envelope']['findings'] = $findings;
+
+        $this->expectException(CorruptRuntimeJournal::class);
+        RuntimeAttempt::fromArray($data);
     }
 
     /** @return iterable<string, array{mixed}> */
