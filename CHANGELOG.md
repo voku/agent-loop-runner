@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.18] - 2026-12-16
+
 ### Added
 
 - The completion marker accepts the typed review findings that agent-loop 0.21.47 asks review stages for (`"findings":[...]`, Recall `BlindSpotFinding` shape) and the optional `observations` key, and passes the findings to the stage result. Each finding is checked with agent-loop's `StageResult::findingFromArray()`; a malformed one, or more than `StageResult::MAX_FINDINGS`, makes the envelope invalid. Findings round-trip through the runtime journal and persisted stage results; a malformed persisted finding fails closed. Without this, a runner rejected every review marker printed by agent-loop 0.21.47, whose template includes `"findings":[]`.
