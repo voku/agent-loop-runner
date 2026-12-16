@@ -46,6 +46,19 @@ final class CompletionEnvelopeParserTest extends TestCase
         self::assertArrayNotHasKey('observations', $result->toArray());
     }
 
+    public function testOptionalTypedFindingsAreDecodedByAgentLoopRulesAndKeptInTheJournalForm(): void
+    {
+        $line = 'AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"ok","artifact_references":[],"validation_references":[],"observations":["nit"],"findings":[{"id":" F1 ","severity":"WARN","message":"Budget 0 admits one target.","evidence":["src/a.php:3"]}]}';
+        $result = (new CompletionEnvelopeParser())->parse($line, ['PASS']);
+        self::assertSame(['nit'], $result->observations);
+        self::assertSame([['id' => 'F1', 'severity' => 'WARN', 'message' => 'Budget 0 admits one target.', 'evidence' => ['src/a.php:3']]], $result->toArray()['findings'] ?? null);
+
+        // The review-stage template of agent-loop >= 0.21.47 prints both lists empty.
+        $empty = (new CompletionEnvelopeParser())->parse('AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"ok","artifact_references":[],"validation_references":[],"observations":[],"findings":[]}', ['PASS']);
+        self::assertSame([], $empty->findings);
+        self::assertArrayNotHasKey('findings', $empty->toArray());
+    }
+
     public function testHostileLookingValuesRemainData(): void
     {
         $line = 'AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"$(rm -rf /); `whoami`","artifact_references":[],"validation_references":[]}';
@@ -77,6 +90,10 @@ final class CompletionEnvelopeParserTest extends TestCase
         yield 'non-string observation' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":[1]}'];
         yield 'oversized observation' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":["' . str_repeat('a', StageResult::MAX_OBSERVATION_BYTES + 1) . '"]}'];
         yield 'too many observations' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":' . json_encode(array_fill(0, StageResult::MAX_OBSERVATIONS + 1, 'nit')) . '}'];
+        yield 'findings object' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"findings":{"a":"b"}}'];
+        yield 'finding unknown severity' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"findings":[{"id":"F1","severity":"high","message":"m","evidence":[]}]}'];
+        yield 'finding extra key' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"findings":[{"id":"F1","severity":"INFO","message":"m","evidence":[],"fix":"x"}]}'];
+        yield 'finding as text' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"findings":["F1 WARN m"]}'];
         yield 'duplicate observations' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":["a"],"observations":["b"]}'];
         yield 'observations plus extra field' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":[],"extra":true}'];
     }

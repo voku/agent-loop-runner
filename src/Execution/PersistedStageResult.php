@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace voku\AgentLoopRunner\Execution;
 
+use InvalidArgumentException;
 use RuntimeException;
 use voku\AgentLoop\Execution\StageOutcome;
 use voku\AgentLoop\Execution\StageResult;
@@ -50,6 +51,16 @@ final class PersistedStageResult
         if (!is_array($observations) || !array_is_list($observations)) {
             throw new RuntimeException('INVALID_STAGE_RESULT: persisted observations are invalid.');
         }
+        // `findings` likewise, decoded by agent-loop's own rules; a malformed one fails closed.
+        $findings = array_key_exists('findings', $data) ? $data['findings'] : [];
+        if (!is_array($findings) || !array_is_list($findings)) {
+            throw new RuntimeException('INVALID_STAGE_RESULT: persisted findings are invalid.');
+        }
+        try {
+            $findings = array_map(StageResult::findingFromArray(...), $findings);
+        } catch (InvalidArgumentException $exception) {
+            throw new RuntimeException('INVALID_STAGE_RESULT: persisted findings are invalid.', 0, $exception);
+        }
 
         return new StageResult(
             $data['submission_id'],
@@ -66,6 +77,7 @@ final class PersistedStageResult
             $data['summary'],
             $contextId,
             observations: self::strings($observations),
+            findings: $findings,
         );
     }
 

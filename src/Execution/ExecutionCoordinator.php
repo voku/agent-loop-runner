@@ -483,6 +483,7 @@ final readonly class ExecutionCoordinator
                     $envelope->summary,
                     $this->contextId($bundle, $attempt),
                     observations: $envelope->observations,
+                    findings: $envelope->findings,
                 );
                 $persisted = new RuntimeAttempt(
                     $attempt->taskId,
@@ -619,7 +620,7 @@ final readonly class ExecutionCoordinator
     }
 
     /**
-     * @param array{outcome: non-empty-string, summary: non-empty-string, artifact_references: list<non-empty-string>, validation_references: list<non-empty-string>, observations?: list<non-empty-string>} $data
+     * @param array{outcome: non-empty-string, summary: non-empty-string, artifact_references: list<non-empty-string>, validation_references: list<non-empty-string>, observations?: list<non-empty-string>, findings?: list<array{id: string, severity: string, message: string, evidence: list<string>}>} $data
      */
     private function restoreEnvelope(array $data): CompletionEnvelope
     {
@@ -629,6 +630,7 @@ final readonly class ExecutionCoordinator
             $data['artifact_references'],
             $data['validation_references'],
             $data['observations'] ?? [],
+            array_map(StageResult::findingFromArray(...), $data['findings'] ?? []),
         );
     }
 
