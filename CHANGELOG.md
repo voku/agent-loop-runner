@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Requires `voku/agent-loop` `^0.22.0` (was `^0.21.74`). Version 0.22.0 gives shorter JSON answers and needs fewer steps to finish a task. The runner uses its PHP classes and does not read those answers.
+
 ## [0.1.21] - 2026-12-22
 
 ### Changed
