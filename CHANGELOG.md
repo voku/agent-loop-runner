@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.21] - 2026-12-22
+
 ### Changed
 
 - Requires `voku/agent-loop` `^0.21.74` (was `^0.21.70`). With a current code map, `enter` and `finish` of agent-loop 0.21.74 compare the indexed files with it less often, and reading a task's state no longer hashes the whole search index. The lock now also carries `voku/agent-learning` 0.27.1 and `voku/agent-recall-compiler` 0.31.2, which agent-loop 0.21.74 requires.
