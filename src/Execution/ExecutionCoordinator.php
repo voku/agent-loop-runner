@@ -163,7 +163,10 @@ final readonly class ExecutionCoordinator
             try {
                 if ($local !== null && in_array($local->status, [AttemptStatus::ProcessExited, AttemptStatus::CandidateObserved], true)) {
                     if ($local->completionEnvelope === null) {
-                        throw new RuntimeException('PROCESS_FAILED: prior process exit has no durable parsed completion envelope.');
+                        throw new RuntimeException(
+                            'PROCESS_FAILED: prior process exit has no durable parsed completion envelope.'
+                            . ' Inspect the Run worktree and discard its changes, then run "agent-loop-runner cleanup ' . $taskId . '".'
+                        );
                     }
                     $workspace = $this->workspaces->resumeAfterProcess(
                         $bundle->taskId,
@@ -344,40 +347,26 @@ final readonly class ExecutionCoordinator
                         ], static fn (mixed $value): bool => is_string($value) && $value !== ''),
                         $logEvidence,
                     );
+                    // Record the exit before judging the output: a refused result must not look like a running process.
+                    $this->journal->save(new RuntimeAttempt(
+                        $attempt->taskId,
+                        $attempt->runId,
+                        $attempt->contractRevision,
+                        $attempt->executionPlanDigest,
+                        $attempt->stageId,
+                        $attempt->attempt,
+                        $attempt->hostId,
+                        $attempt->workspaceIdentity,
+                        $attempt->submissionId,
+                        AttemptStatus::ProcessExited,
+                        null,
+                        null,
+                        $processEvidence,
+                    ));
                     if ($result->process->timedOut) {
-                        $this->journal->save(new RuntimeAttempt(
-                            $attempt->taskId,
-                            $attempt->runId,
-                            $attempt->contractRevision,
-                            $attempt->executionPlanDigest,
-                            $attempt->stageId,
-                            $attempt->attempt,
-                            $attempt->hostId,
-                            $attempt->workspaceIdentity,
-                            $attempt->submissionId,
-                            AttemptStatus::ProcessExited,
-                            null,
-                            null,
-                            $processEvidence,
-                        ));
                         throw new RuntimeException('PROCESS_TIMEOUT: host process timed out.');
                     }
                     if (!$result->process->successful()) {
-                        $this->journal->save(new RuntimeAttempt(
-                            $attempt->taskId,
-                            $attempt->runId,
-                            $attempt->contractRevision,
-                            $attempt->executionPlanDigest,
-                            $attempt->stageId,
-                            $attempt->attempt,
-                            $attempt->hostId,
-                            $attempt->workspaceIdentity,
-                            $attempt->submissionId,
-                            AttemptStatus::ProcessExited,
-                            null,
-                            null,
-                            $processEvidence,
-                        ));
                         throw new RuntimeException('PROCESS_FAILED: host exited ' . $result->process->exitCode . '.');
                     }
                     $accepted = array_map(

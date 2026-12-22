@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A refused completion marker no longer leaves the attempt looking like a running process. The runner recorded the end of the process only after it had accepted the marker, so after `INVALID_STAGE_RESULT` the attempt stayed `process_started` and needed `abandon` before `cleanup`. Now it is `process_exited`, as after a timeout or a failed process, and `cleanup` is enough. The refusal of a later `run` or `resume` names that step. An attempt that an older version left in `process_started` still needs `abandon`.
+
 ## [0.1.24] - 2026-12-22
 
 ### Fixed
