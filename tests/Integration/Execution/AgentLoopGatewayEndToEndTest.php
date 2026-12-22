@@ -25,6 +25,7 @@ use voku\AgentLoop\Workflow\WorkflowAttentionCommand;
 use voku\AgentLoopRunner\Config\RunnerConfig;
 use voku\AgentLoopRunner\Diagnostics\DiagnosticLogStore;
 use voku\AgentLoopRunner\Execution\AgentLoopExecutionGateway;
+use voku\AgentLoopRunner\Application\ExitCode;
 use voku\AgentLoopRunner\Application\RunnerControlService;
 use voku\AgentLoopRunner\Execution\CompletionEnvelopeParser;
 use voku\AgentLoopRunner\Execution\CoordinatorHook;
@@ -691,6 +692,59 @@ MD);
             $supervisor,
             new DiagnosticLogStore($layout),
         );
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function ambiguousCompletions(): iterable
+    {
+        $rest = '"summary":"HOST_UNAVAILABLE: quoted","artifact_references":[],"validation_references":[]';
+        yield 'top-level name, escaped' => ['{"outcome":"blocked",' . $rest . ',"\u006futcome":"completed"}', 'duplicate top-level completion object member.'];
+        yield 'name in the second finding, escaped' => [
+            '{"outcome":"completed",' . $rest . ',"findings":[{"id":"F1","severity":"INFO","message":"m","evidence":[]},'
+                . '{"id":"F2","severity":"FAIL","message":"m","evidence":[],"\u0073everity":"INFO"}]}',
+            'duplicate nested completion object member.',
+        ];
+    }
+
+    #[DataProvider('ambiguousCompletions')]
+    public function testARepeatedNameInTheHostsResultEndsWithTheInvalidResultExitCodeAndIsNotSubmitted(string $json, string $reason): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            self::markTestSkipped('The local Codex fixture uses a POSIX shell executable.');
+        }
+
+        $this->enterApprovedTask('surgical');
+        file_put_contents($this->root . '/completion', 'AGENT_LOOP_STAGE_RESULT ' . $json . "\n");
+        $codex = $this->root . '/codex';
+        file_put_contents($codex, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-fake 1.0.0'; exit 0; fi\ncat > /dev/null\ncat " . escapeshellarg($this->root . '/completion') . "\n");
+        self::assertTrue(chmod($codex, 0o755));
+        $config = (new RunnerLayout($this->root))->config();
+        if (!is_dir(dirname($config))) {
+            self::assertTrue(mkdir(dirname($config), 0o775, true));
+        }
+        file_put_contents($config, json_encode([
+            'schema_version' => 1,
+            'hosts' => ['codex' => ['binary' => $codex]],
+            'roles' => ['investigator' => 'codex', 'builder' => 'codex', 'reviewer' => 'codex'],
+        ], JSON_THROW_ON_ERROR));
+
+        $process = proc_open(
+            [PHP_BINARY, dirname(__DIR__, 3) . '/bin/agent-loop-runner', 'run', 'TASK-1'],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            $this->root,
+        );
+        self::assertIsResource($process);
+        $stdout = (string) stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+
+        self::assertSame(ExitCode::INVALID_STAGE_RESULT, proc_close($process), $stdout . $stderr);
+        self::assertStringContainsString('INVALID_STAGE_RESULT: ' . $reason, $stderr);
+        $state = (new ExecutionStateStore($this->root))->find('TASK-1');
+        self::assertNotNull($state);
+        self::assertSame([], $state->history);
     }
 
     /** @return non-empty-string */
