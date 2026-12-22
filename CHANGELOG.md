@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.24] - 2026-12-22
+
 ### Fixed
 
 - The exit code now follows the code word at the start of the error message, or of the error that it wraps. Before, a code word anywhere in the message counted, so a missing artifact `docs/HOST_UNAVAILABLE.md` ended with 10 instead of 13, and `status STALE_1` for an unknown task ended with 14 instead of 70. `docs/execution-model.md` now lists the exit codes.
