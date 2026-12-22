@@ -18,12 +18,14 @@ use voku\AgentLoop\Execution\StageCandidateObservation;
 use voku\AgentLoop\Execution\StageExecutionBundle;
 use voku\AgentLoop\Execution\StageOutcome;
 use voku\AgentLoop\Execution\StageResult;
+use voku\AgentLoopRunner\Application\RunnerControlService;
 use voku\AgentLoopRunner\Config\RunnerConfig;
 use voku\AgentLoopRunner\Diagnostics\DiagnosticLogStore;
 use voku\AgentLoopRunner\Execution\CompletionEnvelopeParser;
 use voku\AgentLoopRunner\Execution\CoordinatorHook;
 use voku\AgentLoopRunner\Execution\ExecutionCoordinator;
 use voku\AgentLoopRunner\Execution\ExecutionGatewayPort;
+use voku\AgentLoopRunner\Execution\InvalidCompletionEnvelope;
 use voku\AgentLoopRunner\Execution\NullCoordinatorHook;
 use voku\AgentLoopRunner\Execution\WaitingForAttention;
 use voku\AgentLoopRunner\Git\GitCommand;
@@ -277,6 +279,37 @@ final class ExecutionCoordinatorRestartTest extends TestCase
             self::assertStringContainsString('incomplete prior process observation', $exception->getMessage());
         }
         self::assertSame(0, $replacementHost->executions);
+    }
+
+    public function testRefusedMarkerKeepsTheProcessExitAndCleanupFreesTheTask(): void
+    {
+        $gateway = new FakeGateway($this->root, $this->base);
+        try {
+            $this->coordinator($gateway, new MarkerlessHost(), new NullCoordinatorHook())->run('TASK');
+            self::fail('Expected a refused completion marker.');
+        } catch (InvalidCompletionEnvelope $exception) {
+            self::assertStringStartsWith('INVALID_STAGE_RESULT:', $exception->getMessage());
+        }
+        $attempt = $this->journal->load('TASK');
+        self::assertNotNull($attempt);
+        self::assertSame(AttemptStatus::ProcessExited, $attempt->status);
+        self::assertNull($attempt->completionEnvelope);
+        self::assertSame(0, $attempt->process['exit_code'] ?? null);
+        self::assertSame(0, $gateway->submissions);
+
+        $host = new MutatingCountingHost();
+        try {
+            $this->coordinator($gateway, $host, new NullCoordinatorHook())->resume('TASK');
+            self::fail('Expected the refused attempt to stay closed until cleanup.');
+        } catch (RuntimeException $exception) {
+            self::assertStringContainsString('agent-loop-runner cleanup TASK', $exception->getMessage());
+        }
+        self::assertSame(0, $host->executions);
+
+        (new RunnerControlService($this->root))->cleanup('TASK');
+        $this->coordinator($gateway, $host, new NullCoordinatorHook())->run('TASK');
+        self::assertSame(1, $host->executions);
+        self::assertSame(1, $gateway->submissions);
     }
 
     public function testConcurrentRunnerForSameTaskFailsBeforeSecondHostExecution(): void
@@ -614,6 +647,30 @@ final class CancellingHost implements HostAdapter
                 $startedAt,
                 '2026-01-01T00:00:01+00:00',
             ),
+        );
+    }
+}
+
+final class MarkerlessHost implements HostAdapter
+{
+    public function id(): string
+    {
+        return 'codex';
+    }
+
+    public function probe(ProcessSupervisor $processSupervisor, string $workingDirectory, array $environment): HostAvailability
+    {
+        return new HostAvailability('codex', 'fake', '1', null);
+    }
+
+    public function execute(HostExecutionRequest $request, ProcessSupervisor $processSupervisor): HostExecutionResult
+    {
+        $startedAt = '2026-01-01T00:00:00+00:00';
+        $request->observer->started(30_000, $startedAt);
+
+        return new HostExecutionResult(
+            'codex',
+            new ProcessResult(0, "Done, but without a completion marker.\n", '', false, $startedAt, '2026-01-01T00:00:01+00:00'),
         );
     }
 }
