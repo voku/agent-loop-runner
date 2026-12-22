@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Requires `voku/agent-loop` `^0.23.0` (was `^0.22.0`). Version 0.23.0 renames commands, for example `init` to `setup`, and does not continue unfinished tasks last used before 0.20.108; its `UPGRADING.md` lists what to change. The runner uses its PHP classes and calls none of the renamed commands.
+
 ## [0.1.22] - 2026-12-22
 
 ### Changed
