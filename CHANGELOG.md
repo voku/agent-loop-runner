@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.20] - 2026-12-22
+
 ### Changed
 
 - Requires `voku/agent-loop` `^0.21.70` (was `^0.21.49`). `workflow history` of agent-loop 0.21.70 also shows the review rounds of a replaced Contract revision and who resolved an Attention.
