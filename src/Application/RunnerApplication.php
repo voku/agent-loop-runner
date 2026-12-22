@@ -47,7 +47,7 @@ final readonly class RunnerApplication
         } catch (Throwable $exception) {
             fwrite(STDERR, $exception->getMessage() . "\n");
 
-            return $this->failureCode($exception->getMessage());
+            return $this->failureCode($exception);
         }
     }
 
@@ -345,23 +345,29 @@ final readonly class RunnerApplication
         fwrite(STDOUT, $json . "\n");
     }
 
-    private function failureCode(string $message): int
+    /**
+     * The code word is the start of the message of the failure, or of an error that it wraps. Anywhere else a message
+     * holds paths, task ids, artifact references and quoted errors, which say nothing about the kind of failure.
+     */
+    private function failureCode(Throwable $failure): int
     {
-        foreach ([
-            'HOST_UNAVAILABLE' => ExitCode::HOST_UNAVAILABLE,
-            'QUOTA_LIMIT_REACHED' => ExitCode::HOST_UNAVAILABLE,
-            'PROCESS_TIMEOUT' => ExitCode::PROCESS_TIMEOUT,
-            'PROCESS_FAILED' => ExitCode::PROCESS_FAILED,
-            'INVALID_STAGE_RESULT' => ExitCode::INVALID_STAGE_RESULT,
-            'STALE_' => ExitCode::STALE_STATE,
-            'TRANSITION_REJECTED' => ExitCode::TRANSITION_REJECTED,
-            'WAITING_FOR_ATTENTION' => ExitCode::WAITING_FOR_ATTENTION,
-            'WATCH_LIMIT' => ExitCode::WAITING_FOR_ATTENTION,
-            'WATCH_TIMEOUT' => ExitCode::WATCH_TIMEOUT,
-            'PROCESS_CANCELLED' => ExitCode::PROCESS_CANCELLED,
-        ] as $prefix => $code) {
-            if (str_contains($message, $prefix)) {
-                return $code;
+        for ($error = $failure; $error !== null; $error = $error->getPrevious()) {
+            foreach ([
+                'HOST_UNAVAILABLE' => ExitCode::HOST_UNAVAILABLE,
+                'QUOTA_LIMIT_REACHED' => ExitCode::HOST_UNAVAILABLE,
+                'PROCESS_TIMEOUT' => ExitCode::PROCESS_TIMEOUT,
+                'PROCESS_FAILED' => ExitCode::PROCESS_FAILED,
+                'INVALID_STAGE_RESULT' => ExitCode::INVALID_STAGE_RESULT,
+                'STALE_[A-Z_]+' => ExitCode::STALE_STATE,
+                'TRANSITION_REJECTED' => ExitCode::TRANSITION_REJECTED,
+                'WAITING_FOR_ATTENTION' => ExitCode::WAITING_FOR_ATTENTION,
+                'WATCH_LIMIT' => ExitCode::WAITING_FOR_ATTENTION,
+                'WATCH_TIMEOUT' => ExitCode::WATCH_TIMEOUT,
+                'PROCESS_CANCELLED' => ExitCode::PROCESS_CANCELLED,
+            ] as $word => $code) {
+                if (preg_match('/\A' . $word . ': /', $error->getMessage()) === 1) {
+                    return $code;
+                }
             }
         }
 

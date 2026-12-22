@@ -91,6 +91,8 @@ Process exit status never implies acceptance; only Loop accepts a stage result.
 
 **Runner killed while the provider process was running.** If the Runner process itself is killed (for example `kill -9`) after it recorded `process_started` and before it recorded the process exit, the journal keeps `process_started` with no exit evidence, and the provider process is not stopped with the Runner. `run` and `resume` then fail closed with `PROCESS_FAILED: incomplete prior process observation requires operator evidence`, and `cancel` fails with `owned process identity is stale` once the process is gone. No stage is re-run and Loop's projection is unchanged. The operator exit is `abandon` followed by `cleanup`; see [Abandoning a stale attempt](#abandoning-a-stale-attempt).
 
+**Which exit code a failure gets.** A command that fails writes the error message to stderr. The code word at its start selects the exit code: `HOST_UNAVAILABLE` and `QUOTA_LIMIT_REACHED` 10, `PROCESS_FAILED` 11, `PROCESS_TIMEOUT` 12, `INVALID_STAGE_RESULT` 13, every `STALE_...` word 14, `TRANSITION_REJECTED` 15, `WAITING_FOR_ATTENTION` and `WATCH_LIMIT` 16, `PROCESS_CANCELLED` 17, `WATCH_TIMEOUT` 18. If the error wraps another one, the code word of the wrapped error counts too. A code word inside a path, a task id, an artifact reference or a quoted error does not count. Every other failure, `PERMISSION_UNREPRESENTABLE` included, exits with 70. Wrong usage exits with 2.
+
 ### Optional foreground Attention watch
 
 An operator can start `agent-loop-runner run TASK --watch` or

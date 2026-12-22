@@ -57,7 +57,7 @@ final readonly class CompletionEnvelopeParser
         if (!is_array($payload) || array_is_list($payload)) {
             throw new InvalidCompletionEnvelope('INVALID_STAGE_RESULT: completion payload must be one JSON object.');
         }
-        $this->assertUniqueTopLevelMembers($json);
+        $this->assertUniqueMembers($json);
         $expectedKeys = ['artifact_references', 'outcome', 'summary', 'validation_references'];
         $keys = array_keys($payload);
         sort($keys);
@@ -140,11 +140,11 @@ final readonly class CompletionEnvelopeParser
         return $observations;
     }
 
-    private function assertUniqueTopLevelMembers(string $json): void
+    private function assertUniqueMembers(string $json): void
     {
         $depth = 0;
         $length = strlen($json);
-        /** @var array<string, true> $seen */
+        /** @var array<int, array<string, true>> $seen member names of the open object at each depth */
         $seen = [];
 
         for ($index = 0; $index < $length; ++$index) {
@@ -166,9 +166,6 @@ final readonly class CompletionEnvelopeParser
                         break;
                     }
                 }
-                if ($depth !== 1) {
-                    continue;
-                }
                 $next = $index + 1;
                 while ($next < $length && str_contains(" \t\r\n", $json[$next])) {
                     ++$next;
@@ -186,14 +183,15 @@ final readonly class CompletionEnvelopeParser
                     throw new InvalidCompletionEnvelope('INVALID_STAGE_RESULT: completion object member name is invalid.');
                 }
                 $identity = base64_encode($key);
-                if (isset($seen[$identity])) {
-                    throw new InvalidCompletionEnvelope('INVALID_STAGE_RESULT: duplicate top-level completion object member.');
+                if (isset($seen[$depth][$identity])) {
+                    throw new InvalidCompletionEnvelope('INVALID_STAGE_RESULT: duplicate ' . ($depth === 1 ? 'top-level' : 'nested') . ' completion object member.');
                 }
-                $seen[$identity] = true;
+                $seen[$depth][$identity] = true;
                 continue;
             }
             if ($character === '{' || $character === '[') {
                 ++$depth;
+                $seen[$depth] = [];
             } elseif ($character === '}' || $character === ']') {
                 --$depth;
             }
