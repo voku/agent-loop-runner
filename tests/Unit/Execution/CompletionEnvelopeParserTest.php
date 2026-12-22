@@ -59,6 +59,13 @@ final class CompletionEnvelopeParserTest extends TestCase
         self::assertArrayNotHasKey('findings', $empty->toArray());
     }
 
+    public function testFindingsMayRepeatTheMemberNamesOfOtherObjects(): void
+    {
+        $line = 'AGENT_LOOP_STAGE_RESULT {"findings":[{"id":"F1","severity":"INFO","message":"a \"id\": b","evidence":["id","id"]},{"id":"F2","severity":"INFO","message":"summary","evidence":[]}],"outcome":"PASS","summary":"ok","artifact_references":[],"validation_references":[]}';
+        $result = (new CompletionEnvelopeParser())->parse($line, ['PASS']);
+        self::assertSame(['F1', 'F2'], array_column($result->toArray()['findings'] ?? [], 'id'));
+    }
+
     public function testHostileLookingValuesRemainData(): void
     {
         $line = 'AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"$(rm -rf /); `whoami`","artifact_references":[],"validation_references":[]}';
@@ -95,6 +102,8 @@ final class CompletionEnvelopeParserTest extends TestCase
         yield 'finding extra key' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"findings":[{"id":"F1","severity":"INFO","message":"m","evidence":[],"fix":"x"}]}'];
         yield 'finding as text' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"findings":["F1 WARN m"]}'];
         yield 'duplicate observations' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":["a"],"observations":["b"]}'];
+        yield 'finding with duplicate severity' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"findings":[{"id":"F1","severity":"FAIL","severity":"INFO","message":"m","evidence":[]}]}'];
+        yield 'finding with escaped duplicate severity' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"findings":[{"id":"F1","severity":"FAIL","\u0073everity":"INFO","message":"m","evidence":[]}]}'];
         yield 'observations plus extra field' => ['AGENT_LOOP_STAGE_RESULT {"outcome":"PASS","summary":"x","artifact_references":[],"validation_references":[],"observations":[],"extra":true}'];
     }
 
