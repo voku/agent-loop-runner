@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.27] - 2026-12-24
+
 ### Changed
 
 - Requires `voku/agent-loop` `^0.23.3` (was `^0.23.2`): `githooks.json` always stays in `.agent-loop/`, also when `paths.state_root` moves the state folder. Only if your project sets `paths.state_root`: `workflow_hooks` in a `githooks.json` in the moved folder no longer run and there is no message about it, so move them to `.agent-loop/githooks.json` and run `vendor/bin/agent-loop githooks trust`.
