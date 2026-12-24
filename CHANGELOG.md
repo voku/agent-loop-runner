@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.26] - 2026-12-24
+
 ### Changed
 
 - Requires `voku/agent-loop` `^0.23.2` (was `^0.23.0`): two agents that claim the same session at the same moment can no longer both be told that they own it, and project text in a stage prompt can no longer pass for a part of the prompt.
