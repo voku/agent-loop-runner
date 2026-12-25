@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.28] - 2026-12-25
+
 ### Changed
 
 - Requires `voku/agent-loop` `^0.24.0` (was `^0.23.2`). The code of the runner does not change. Two changes in agent-loop can affect your project:
