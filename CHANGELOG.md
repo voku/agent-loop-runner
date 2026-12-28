@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Requires `voku/agent-recall-compiler` `^0.31.3` directly, because the runner uses its `BlindSpotFinding`. agent-loop already installs it, so nothing changes for your project.
+
 ## [0.1.28] - 2026-12-25
 
 ### Changed
