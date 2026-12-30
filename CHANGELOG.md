@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-30
+
+### Changed
+
+- Requires `voku/agent-loop` `^0.26.0` (was `^0.25.0`). With it, a card that a named human moves from a lane of work to BLOCKED pauses its task.
+
 ## [0.2.0] - 2026-12-30
 
 ### Changed
