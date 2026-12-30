@@ -212,6 +212,17 @@ final class RuntimeJournalTest extends TestCase
         RuntimeAttempt::fromArray($data);
     }
 
+    public function testRejectsAnotherSchemaVersion(): void
+    {
+        $data = (new RuntimeAttempt('t', 'r', 1, 'p', 's', 1, 'h', 'w', 'i'))->toArray();
+        $data['schema_version'] = 1;
+        unset($data['completion_envelope']);
+
+        $this->expectException(CorruptRuntimeJournal::class);
+        $this->expectExceptionMessage('Unsupported runtime journal schema.');
+        RuntimeAttempt::fromArray($data);
+    }
+
     /** @return iterable<string, array{mixed}> */
     public static function corruptObservations(): iterable
     {

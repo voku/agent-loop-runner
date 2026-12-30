@@ -75,11 +75,10 @@ final readonly class RuntimeAttempt
     /** @param array<string, mixed> $data */
     public static function fromArray(array $data): self
     {
-        $schemaVersion = $data['schema_version'] ?? null;
-        if (!is_int($schemaVersion) || !in_array($schemaVersion, [1, self::SCHEMA_VERSION], true)) {
+        if (($data['schema_version'] ?? null) !== self::SCHEMA_VERSION) {
             throw new CorruptRuntimeJournal('Unsupported runtime journal schema.');
         }
-        self::exactKeys($data, $schemaVersion);
+        self::exactKeys($data);
 
         $strings = [];
         foreach (['task_id', 'run_id', 'execution_plan_digest', 'stage_id', 'host_id', 'workspace_identity', 'submission_id'] as $key) {
@@ -107,9 +106,7 @@ final readonly class RuntimeAttempt
         }
         $safeProcess = self::process($process);
         $safeStageResult = $stageResult === null ? null : self::associative($stageResult, 'stage_result');
-        $completionEnvelope = $schemaVersion === 1
-            ? null
-            : self::completionEnvelope($data['completion_envelope'] ?? null);
+        $completionEnvelope = self::completionEnvelope($data['completion_envelope'] ?? null);
 
         return new self(
             $strings['task_id'],
@@ -157,13 +154,9 @@ final readonly class RuntimeAttempt
     }
 
     /** @param array<string, mixed> $data */
-    private static function exactKeys(array $data, int $schemaVersion): void
+    private static function exactKeys(array $data): void
     {
-        $expected = ['attempt', 'candidate_revision', 'contract_revision', 'execution_plan_digest', 'host_id', 'process', 'run_id', 'schema_version', 'stage_id', 'stage_result', 'status', 'submission_id', 'task_id', 'updated_at', 'workspace_identity'];
-        if ($schemaVersion >= 2) {
-            $expected[] = 'completion_envelope';
-        }
-        sort($expected);
+        $expected = ['attempt', 'candidate_revision', 'completion_envelope', 'contract_revision', 'execution_plan_digest', 'host_id', 'process', 'run_id', 'schema_version', 'stage_id', 'stage_result', 'status', 'submission_id', 'task_id', 'updated_at', 'workspace_identity'];
         $keys = array_keys($data);
         sort($keys);
         if ($keys !== $expected) {
