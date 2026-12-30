@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Removed
+
+- The runtime journal reads only its current schema, version 2. Version 1 was never part of a release: 0.1.0 already wrote version 2.
+
 ## [0.1.29] - 2026-12-28
 
 ### Changed
