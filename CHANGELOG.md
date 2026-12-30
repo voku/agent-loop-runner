@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
+### Changed
+
+- Requires `voku/agent-loop` `^0.25.0` (was `^0.24.0`) and `voku/agent-recall-compiler` `^0.32.0` (was `^0.31.3`). agent-loop no longer reads the files of earlier versions: after the update run `vendor/bin/agent-loop setup migrate` once in your project.
+
 ### Removed
 
 - The runtime journal reads only its current schema, version 2. Version 1 was never part of a release: 0.1.0 already wrote version 2.
