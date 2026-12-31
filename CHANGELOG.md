@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-31
+
+### Changed
+
+- Accepts `voku/agent-loop` 0.29 as well as 0.27 and 0.28.
+
 ## [0.3.1] - 2026-12-31
 
 ### Changed

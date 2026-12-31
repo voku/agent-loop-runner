@@ -80,10 +80,10 @@ jobs:
           }
           if (
               $loop === null
-              || !preg_match("/^0\\.28\\.[0-9]+$/", $loop["version"])
-              || version_compare($loop["version"], "0.28.0", "<")
+              || !preg_match("/^0\\.29\\.[0-9]+$/", $loop["version"])
+              || version_compare($loop["version"], "0.29.0", "<")
           ) {
-              fwrite(STDERR, "Expected released agent-loop 0.28.0+ (0.28.x) in consumer lock.\n");
+              fwrite(STDERR, "Expected released agent-loop 0.29.0+ (0.29.x) in consumer lock.\n");
               exit(1);
           }
           ' "$consumer/composer.lock"
