@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
+### Changed
+
+- **Breaking:** Requires `voku/agent-loop` `^0.27.0` (was `^0.26.0`), which no longer installs `voku/agent-edit`. If your project uses `agent-loop edit`, run `composer require --dev voku/agent-edit` once. The runner itself does not use it.
+
 ## [0.2.1] - 2026-12-30
 
 ### Changed
