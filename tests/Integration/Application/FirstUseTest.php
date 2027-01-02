@@ -32,6 +32,12 @@ final class FirstUseTest extends TestCase
         $this->assertDoctorFails('Install Git', ['PATH' => $this->root]);
     }
 
+    /** open_basedir hides setsid, as on a system without it: then starting Git itself fails. */
+    public function testDoctorFailsWithoutTheGitProgramAndWithoutSetsid(): void
+    {
+        $this->assertDoctorFails('Install Git', ['PATH' => $this->root], ['-d', 'display_errors=0', '-d', 'open_basedir=' . dirname(__DIR__, 3) . PATH_SEPARATOR . sys_get_temp_dir()]);
+    }
+
     public function testDoctorFailsOutsideAGitRepository(): void
     {
         $this->assertDoctorFails('git init');
@@ -42,6 +48,39 @@ final class FirstUseTest extends TestCase
         $this->git('init -q');
 
         $this->assertDoctorFails('Make a first commit');
+    }
+
+    public function testDoctorFailsBelowTheRootOfTheRepositoryAndNamesIt(): void
+    {
+        $this->git('init -q');
+        $this->git('-c user.name=X -c user.email=x@y.test commit -q --allow-empty -m base');
+        $root = (string) realpath($this->root);
+        self::assertTrue(mkdir($this->root . '/src'));
+        $this->root .= '/src';
+
+        try {
+            $this->assertDoctorFails('Go to ' . $root . ' ');
+        } finally {
+            $this->root = $root;
+        }
+    }
+
+    public function testDoctorAcceptsALinkedWorktree(): void
+    {
+        $this->git('init -q');
+        $this->git('-c user.name=X -c user.email=x@y.test commit -q --allow-empty -m base');
+        $this->git('worktree add -q linked');
+
+        $main = $this->root;
+        $this->root .= '/linked';
+        try {
+            [$exit, $stdout] = $this->runner(['doctor']);
+        } finally {
+            $this->root = $main;
+        }
+
+        self::assertSame(ExitCode::OK, $exit, $stdout);
+        self::assertStringContainsString('"git_worktrees": "available"', $stdout);
     }
 
     public function testATaskWithoutAContractNamesTheNextCommand(): void
@@ -76,12 +115,15 @@ final class FirstUseTest extends TestCase
         self::assertSame([ExitCode::OK, 'agent-loop-runner ' . $version . "\n", ''], $this->runner(['--version']));
     }
 
-    /** @param array<string, string> $environment */
-    private function assertDoctorFails(string $nextStep, array $environment = []): void
+    /**
+     * @param array<string, string> $environment
+     * @param list<string> $php
+     */
+    private function assertDoctorFails(string $nextStep, array $environment = [], array $php = []): void
     {
-        [$exit, $stdout] = $this->runner(['doctor'], $environment);
+        [$exit, $stdout, $stderr] = $this->runner(['doctor'], $environment, $php);
 
-        self::assertSame(ExitCode::TRANSITION_REJECTED, $exit);
+        self::assertSame(ExitCode::TRANSITION_REJECTED, $exit, $stderr);
         $data = json_decode($stdout, true, 512, JSON_THROW_ON_ERROR);
         self::assertIsArray($data);
         $line = $data['git_worktrees'] ?? null;
@@ -99,12 +141,13 @@ final class FirstUseTest extends TestCase
     /**
      * @param list<string> $arguments
      * @param array<string, string> $environment
+     * @param list<string> $php
      * @return array{int, string, string}
      */
-    private function runner(array $arguments, array $environment = []): array
+    private function runner(array $arguments, array $environment = [], array $php = []): array
     {
         $process = proc_open(
-            [PHP_BINARY, dirname(__DIR__, 3) . '/bin/agent-loop-runner', ...$arguments],
+            [PHP_BINARY, ...$php, dirname(__DIR__, 3) . '/bin/agent-loop-runner', ...$arguments],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
             $this->root,

@@ -22,6 +22,7 @@ use voku\AgentLoopRunner\Host\HostAdapter;
 use voku\AgentLoopRunner\Host\OpenCodeHostAdapter;
 use voku\AgentLoopRunner\Process\EnvironmentProjector;
 use voku\AgentLoopRunner\Process\ForegroundProcessSupervisor;
+use voku\AgentLoopRunner\Workspace\GitWorktreeService;
 
 final readonly class RunnerApplication
 {
@@ -325,8 +326,13 @@ final readonly class RunnerApplication
 
     private function gitVersion(ForegroundProcessSupervisor $supervisor): string
     {
-        $result = (new GitCommand($supervisor, (new EnvironmentProjector())->project(['PATH'])))
-            ->run($this->projectRoot, ['--version']);
+        try {
+            $result = (new GitCommand($supervisor, (new EnvironmentProjector())->project(['PATH'])))
+                ->run($this->projectRoot, ['--version']);
+        } catch (RuntimeException) {
+            // Without setsid the supervisor starts Git itself and throws if there is none.
+            return 'unavailable';
+        }
 
         return $result->successful() ? trim($result->stdout) : 'unavailable';
     }
@@ -342,6 +348,11 @@ final readonly class RunnerApplication
         if (!$repository->successful()) {
             return 'Git finds no usable repository here (' . strtok(trim($repository->stderr), "\n")
                 . '). Go to the root of your project, or run "git init" there and make a first commit.';
+        }
+        try {
+            (new GitWorktreeService($git))->assertRepository($this->projectRoot);
+        } catch (RuntimeException) {
+            return 'This directory is not the root of its Git worktree. Go to ' . trim($repository->stdout) . ' and run the command there.';
         }
         if (!$git->run($this->projectRoot, ['rev-parse', '--verify', '--quiet', 'HEAD'])->successful()) {
             return 'The Git repository has no commit. Make a first commit with "git add <files>" and "git commit".';
