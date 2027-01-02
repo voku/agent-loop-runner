@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.3] - 2027-01-02
+
 ### Added
 
 - `agent-loop-runner --version` prints the installed version.
