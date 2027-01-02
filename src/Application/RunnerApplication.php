@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace voku\AgentLoopRunner\Application;
 
+use Composer\InstalledVersions;
 use JsonException;
 use RuntimeException;
 use Throwable;
@@ -21,6 +22,7 @@ use voku\AgentLoopRunner\Host\HostAdapter;
 use voku\AgentLoopRunner\Host\OpenCodeHostAdapter;
 use voku\AgentLoopRunner\Process\EnvironmentProjector;
 use voku\AgentLoopRunner\Process\ForegroundProcessSupervisor;
+use voku\AgentLoopRunner\Workspace\GitWorktreeService;
 
 final readonly class RunnerApplication
 {
@@ -31,8 +33,13 @@ final readonly class RunnerApplication
     /** @param list<string> $arguments */
     public function run(array $arguments): int
     {
-        $command = $arguments[0] ?? 'help';
+        $command = $arguments[0] ?? '';
         $task = $arguments[1] ?? null;
+        if ($arguments === ['--version']) {
+            echo 'agent-loop-runner ' . (InstalledVersions::getPrettyVersion('voku/agent-loop-runner') ?? 'unknown') . "\n";
+
+            return ExitCode::OK;
+        }
         try {
             return match ($command) {
                 'doctor' => $this->doctor($task !== null && trim($task) !== '' ? $task : null),
@@ -42,10 +49,15 @@ final readonly class RunnerApplication
                 'cancel' => $this->withTask($task, fn (string $id): int => $this->cancel($id)),
                 'abandon' => $this->withTask($task, fn (string $id): int => $this->abandon($id, array_slice($arguments, 2))),
                 'cleanup' => $this->withTask($task, fn (string $id): int => $this->cleanup($id)),
+                'help', '--help' => $this->help(),
                 default => $this->usage(),
             };
         } catch (Throwable $exception) {
-            fwrite(STDERR, $exception->getMessage() . "\n");
+            $message = $exception->getMessage();
+            if ($message === 'No Contract exists for task ' . $task . '.') {
+                $message .= ' The task needs an approved Contract first. Run: vendor/bin/agent-loop enter ' . $task;
+            }
+            fwrite(STDERR, $message . "\n");
 
             return $this->failureCode($exception);
         }
@@ -56,9 +68,12 @@ final readonly class RunnerApplication
         $supervisor = new ForegroundProcessSupervisor();
         $config = RunnerConfig::load($this->projectRoot);
         $environment = (new EnvironmentProjector())->project($config->environmentAllowlist);
+        $gitVersion = $this->gitVersion($supervisor);
+        $gitProblem = $this->gitProblem($supervisor, $gitVersion);
         $checks = [
             'php' => PHP_VERSION,
-            'git' => $this->gitVersion($supervisor),
+            'git' => $gitVersion,
+            'git_worktrees' => $gitProblem ?? 'available',
             'execution_gateway' => class_exists(ExecutionGateway::class) ? 'available' : 'missing',
         ];
         $hostAvailable = [];
@@ -72,7 +87,7 @@ final readonly class RunnerApplication
             $roles[$roleId] = $hostId . ': ' . (($hostAvailable[$hostId] ?? false) ? 'available' : 'unavailable');
         }
         $checks['roles'] = $roles;
-        $exit = in_array('missing', $checks, true) ? ExitCode::TRANSITION_REJECTED : ExitCode::OK;
+        $exit = $gitProblem !== null || in_array('missing', $checks, true) ? ExitCode::TRANSITION_REJECTED : ExitCode::OK;
         // Advisory only: a stale vendor/ is reported, never repaired, and never changes the exit code.
         $checks['dependencies'] = (new DependencyLockInspector())->inspect($this->projectRoot);
         if ($taskId !== null) {
@@ -311,10 +326,39 @@ final readonly class RunnerApplication
 
     private function gitVersion(ForegroundProcessSupervisor $supervisor): string
     {
-        $result = (new GitCommand($supervisor, (new EnvironmentProjector())->project(['PATH'])))
-            ->run($this->projectRoot, ['--version']);
+        try {
+            $result = (new GitCommand($supervisor, (new EnvironmentProjector())->project(['PATH'])))
+                ->run($this->projectRoot, ['--version']);
+        } catch (RuntimeException) {
+            // Without setsid the supervisor starts Git itself and throws if there is none.
+            return 'unavailable';
+        }
 
         return $result->successful() ? trim($result->stdout) : 'unavailable';
+    }
+
+    /** What keeps Git from making a worktree of this project, with the next step, or null. */
+    private function gitProblem(ForegroundProcessSupervisor $supervisor, string $gitVersion): ?string
+    {
+        if ($gitVersion === 'unavailable') {
+            return 'The git program is missing or does not start. Install Git and make sure that it is in PATH.';
+        }
+        $git = new GitCommand($supervisor, (new EnvironmentProjector())->project(['PATH', 'HOME']));
+        $repository = $git->run($this->projectRoot, ['rev-parse', '--show-toplevel']);
+        if (!$repository->successful()) {
+            return 'Git finds no usable repository here (' . strtok(trim($repository->stderr), "\n")
+                . '). Go to the root of your project, or run "git init" there and make a first commit.';
+        }
+        try {
+            (new GitWorktreeService($git))->assertRepository($this->projectRoot);
+        } catch (RuntimeException) {
+            return 'This directory is not the root of its Git worktree. Go to ' . trim($repository->stdout) . ' and run the command there.';
+        }
+        if (!$git->run($this->projectRoot, ['rev-parse', '--verify', '--quiet', 'HEAD'])->successful()) {
+            return 'The Git repository has no commit. Make a first commit with "git add <files>" and "git commit".';
+        }
+
+        return null;
     }
 
     /** @param callable(string): int $callback */
@@ -325,6 +369,31 @@ final readonly class RunnerApplication
         }
 
         return $callback($taskId);
+    }
+
+    private function help(): int
+    {
+        echo <<<'HELP'
+            Usage: agent-loop-runner <command> [TASK]
+
+            Commands:
+              doctor [TASK]   Check PHP, Git and the coding hosts
+              status TASK     Show the current stage and its attempt
+              run TASK        Run the authorized stage in its own Git worktree
+              resume TASK     Continue an interrupted run
+              watch TASK      Wait for an open decision, then continue
+              cancel TASK     Stop the active process
+              abandon TASK --by <actor> --reason <text>
+                              Give up an attempt whose process is gone
+              cleanup TASK    Remove the worktree after the run is complete
+              help            Show this list
+              --version       Print the installed version
+
+            Options: see "CLI Reference" in the README.
+
+            HELP;
+
+        return ExitCode::OK;
     }
 
     private function usage(): int

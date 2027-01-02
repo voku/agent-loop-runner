@@ -15,6 +15,7 @@ final class RunnerDoctorRolesTest extends TestCase
         $this->root = sys_get_temp_dir() . '/runner-doctor-roles-' . bin2hex(random_bytes(6));
         mkdir($this->root . '/.agent-loop-runner', 0777, true);
         $this->git(['init', '--quiet']);
+        $this->git(['-c', 'user.name=X', '-c', 'user.email=x@y.test', 'commit', '--quiet', '--allow-empty', '-m', 'base']);
     }
 
     protected function tearDown(): void
