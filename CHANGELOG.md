@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- `agent-loop-runner --version` prints the installed version.
+
+### Fixed
+
+- `doctor` now fails (exit code 15) when the `git` program is missing, or when the directory is no Git repository or has no commit, because every run needs a Git worktree. Before, it ended with 0. The new key `git_worktrees` is `available` or one line that says what to do.
+- `No Contract exists for task X.` now also says that the task needs an approved Contract, with the command `vendor/bin/agent-loop enter X`. The README quick start says it too.
+- `help` and `--help` now print the command list to stdout and end with 0. Before, they printed one usage line to stderr and ended with 2. A call without a command still does that.
+
 ## [0.3.2] - 2026-12-31
 
 ### Changed

@@ -64,6 +64,8 @@ vendor/bin/agent-loop-runner
 # 1. Diagnose environment, dependencies, and detected host adapters
 vendor/bin/agent-loop-runner doctor
 
+# The next commands need a task with an approved Contract. Start one with: vendor/bin/agent-loop enter TASK-123
+
 # 2. Inspect runner status and authorized stage for a task
 vendor/bin/agent-loop-runner status TASK-123
 
@@ -90,7 +92,7 @@ vendor/bin/agent-loop-runner cleanup TASK-123
 
 | Command | Usage | Description |
 | --- | --- | --- |
-| `doctor` | `agent-loop-runner doctor [TASK]` | Diagnose environment, Git worktree capability, and reachability of configured coding hosts. With `TASK`, also warn (advisory, read-only, exit code unchanged) when the current stage's validation commands reference `vendor/` paths the isolated worktree will not contain; validation commands must run inside the worktree without undeclared dependencies, see [execution model](docs/execution-model.md). Always also warns when the installed Composer packages drift from `composer.lock`. |
+| `doctor` | `agent-loop-runner doctor [TASK]` | Diagnose environment, Git worktree capability, and reachability of configured coding hosts. The exit code is not 0 when Git is missing, or when the directory is no Git repository or has no commit; `git_worktrees` then says what to do. With `TASK`, also warn (advisory, read-only, exit code unchanged) when the current stage's validation commands reference `vendor/` paths the isolated worktree will not contain; validation commands must run inside the worktree without undeclared dependencies, see [execution model](docs/execution-model.md). Always also warns when the installed Composer packages drift from `composer.lock`. |
 | `status` | `agent-loop-runner status TASK` | Inspect execution status, active Run bindings, workspace state, and stage attempts. |
 | `run` | `agent-loop-runner run TASK [--watch]` | Execute only the currently authorized external stage in an isolated Git worktree. Exit code `17` (`PROCESS_CANCELLED`) means an active provider attempt was cancelled; its output is not submitted. |
 | `resume` | `agent-loop-runner resume TASK [--watch]` | Reconcile and resume an interrupted authorized external stage. Exit code `16` (`WAITING_FOR_ATTENTION`) means Loop holds an open Attention that only `agent-loop` resolves; exit code `17` (`PROCESS_CANCELLED`) means the active provider attempt was cancelled and its output was not submitted. See [Attention and recovery](docs/execution-model.md#attention-and-recovery). |
@@ -98,6 +100,8 @@ vendor/bin/agent-loop-runner cleanup TASK-123
 | `cancel` | `agent-loop-runner cancel TASK` | Terminate the active provider process and persist cancellation. The in-flight `run` or `resume` exits with code `17`; inspect any worktree edits before cleanup. |
 | `abandon` | `agent-loop-runner abandon TASK --by <actor> --reason <text>` | Operator evidence that a recorded provider process no longer exists (for example after the Runner itself was killed): moves a stale `process_started` attempt to `cancelled` so `cleanup` can retire it. Refuses a process that is still running (use `cancel`). For a `result_persisted` attempt that agent-loop keeps refusing, it resubmits the persisted result once, while agent-loop still expects that exact attempt. It records `cancelled` only when agent-loop refuses it again with its typed `StageResultRejected`, and `reconciled_accepted` if it is accepted. Any other error leaves the attempt untouched. See [Abandoning a stale attempt](docs/execution-model.md#abandoning-a-stale-attempt). |
 | `cleanup` | `agent-loop-runner cleanup TASK` | Remove the reconciled clean runner workspace after stage completion. |
+| `help` | `agent-loop-runner help` or `--help` | Print the command list. |
+| `--version` | `agent-loop-runner --version` | Print the installed version. |
 
 ## Boundaries
 
